@@ -2,7 +2,7 @@
 
 ## Automated (run on 2026-12-01, all passing)
 
-`npm test` — 25 tests (Vitest, headless Rapier, no browser):
+`npm test` — 28 tests (Vitest, headless Rapier, no browser):
 
 | Test | What it proves |
 |---|---|
@@ -25,6 +25,8 @@
 | big landings | Running drop → roll; straight drop → hard landing with stun |
 | jump styles | Standing / running / sprinting jumps report stand / run / leap |
 | animation data ×3 | All 14 clips present; every clip animates every rig bone; timing metadata sane |
+| pull-up | Spamming pull hauls a hanging team-mate over the lip (they climb onto it); without pulling they stay hanging |
+| climb | Jump + jump at a 1.6 m wall climbs onto it and ends standing |
 | fixed step loop | Whole steps, alpha in [0,1), catch-up capped |
 | lobby server ×2 | Create/join by code, roster, relay, host hand-over, bad code rejected |
 

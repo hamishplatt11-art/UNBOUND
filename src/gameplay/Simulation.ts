@@ -35,6 +35,7 @@ export class Simulation {
   step(intents: readonly MoveIntent[]): void {
     const dt = this.pw.dt;
     for (const m of this.movers) m.fixedUpdate(this.time, dt);
+    this.applyPulls(intents);
     this.players.forEach((p, i) => p.preStep(intents[i] ?? NO_INTENT, dt));
     this.pw.step();
     for (const c of this.chains) {
@@ -44,6 +45,43 @@ export class Simulation {
     this.updateChainSupport();
     for (const p of this.players) p.postStep();
     this.time += dt;
+  }
+
+  /**
+   * Hauling: a grounded player who presses pull while their chain-mate hangs gives the hanging
+   * player a tug along the chain (toward the puller, over the lip) and holds still to do it.
+   * Spam it to bring them up; stop and they slide back to the end of the chain.
+   */
+  private applyPulls(intents: readonly MoveIntent[]): void {
+    for (const c of this.chains) {
+      for (const [puller, hanger, fromA] of [
+        [c.a, c.b, true],
+        [c.b, c.a, false],
+      ] as const) {
+        const i = this.players.indexOf(puller);
+        if (!intents[i]?.pull || !puller.grounded || puller.climbing) continue;
+        // The team-mate must be off the ground below us, held by the chain (hanging or swinging on it).
+        if (hanger.grounded || hanger.climbing) continue;
+        if (hanger.feet().y > puller.feet().y - 0.3) continue;
+        if (hanger.state !== 'hanging' && hanger.pulledT === 0 && c.span() < c.length * 0.7) continue;
+        const pts = c.points();
+        const n = pts.length - 1;
+        // Direction from the hanger's waist a few links up the chain (over the lip it turns horizontal).
+        const hp = fromA ? pts[n] : pts[0];
+        const up = fromA ? pts[Math.max(0, n - 3)] : pts[Math.min(n, 3)];
+        let dx = up.x - hp.x;
+        let dy = up.y - hp.y;
+        let dz = up.z - hp.z;
+        const l = Math.hypot(dx, dy, dz) || 1;
+        dx /= l;
+        dy /= l;
+        dz /= l;
+        hanger.applyPull({ x: dx, y: Math.max(dy, 0.35), z: dz });
+        const pp = fromA ? pts[0] : pts[n];
+        const toward = fromA ? pts[Math.min(n, 3)] : pts[Math.max(0, n - 3)];
+        puller.setPulling({ x: toward.x - pp.x, z: toward.z - pp.z });
+      }
+    }
   }
 
   /** A player is "supported" when a taut chain runs upward from them to a team-mate. */

@@ -27,7 +27,13 @@ const ROOT = {
   Jump: 'clampY', Running_Jump: 'clampY', Jumping: 'clampY',
   Front_Flip: 'keepY', Hard_Landing: 'keepY', Falling_To_Roll: 'keepY', Sprint_To_Backslide: 'keepY',
   Belly_Dance: 'keepY', Macarena_Dance: 'keepY',
+  Pulling_A_Rope: 'keepY',
+  // The physics capsule carries these through space; the hips stay at standing height over the feet.
+  Floating: 'fixY', Climbing: 'fixY',
 };
+
+/** Trim long clips to their usable loop (seconds). Pulling_A_Rope has a wind-up/down at each end. */
+const TRIM = { Pulling_A_Rope: [1.47, 13.26] };
 
 // ── Target skeleton from the GLB's node graph (no textures needed) ──────────────────────────
 function loadTargetSkeleton(path) {
@@ -77,8 +83,10 @@ function sampleMotion(src, clip) {
     src.updateMatrixWorld(true);
     let foot = Infinity;
     for (const b of bones) foot = Math.min(foot, v.setFromMatrixPosition(b.matrixWorld).applyMatrix4(inv).y);
-    const hy = v.setFromMatrixPosition(hips.matrixWorld).applyMatrix4(inv).y;
-    out.push({ t, foot, hips: hy });
+    const hp = v.setFromMatrixPosition(hips.matrixWorld).applyMatrix4(inv).clone();
+    const hand = findBone(src, 'lefthand');
+    const hz = new THREE.Vector3().setFromMatrixPosition(hand.matrixWorld).applyMatrix4(inv).z;
+    out.push({ t, foot, hips: hp.y, hipsZ: hp.z, handZ: hz });
   }
   a.stop();
   mixer.uncacheRoot(src);
@@ -117,6 +125,13 @@ function measure(name, m, standHips) {
     const up = m.findIndex((s, k) => k > lo && s.hips >= standHips * 0.9);
     meta.recovered = up > 0 ? m[up].t : meta.duration;
   }
+  if (name === 'Climbing') {
+    // The physics follows the clip's own hips path. Express it relative to the ledge: top = where
+    // the feet end up, edge = where the hands grip at the start. Scaled to metres on our rig later.
+    const ledgeTop = m[m.length - 1].foot;
+    const edgeZ = m[0].handZ;
+    meta.path = m.map((s) => [s.t, s.hips - ledgeTop, s.hipsZ - edgeZ]);
+  }
   if (name === 'Sprint_To_Backslide') {
     const down = m.findIndex((s) => s.hips < standHips * 0.7);
     let last = down;
@@ -137,6 +152,7 @@ function fixRoot(clip, mode, hipsName, standLocalY) {
       v[i] = x0;
       v[i + 2] = z0;
       if (mode === 'clampY') v[i + 1] = Math.min(v[i + 1], standLocalY);
+      if (mode === 'fixY') v[i + 1] = standLocalY;
     }
   }
 }
@@ -148,6 +164,7 @@ const loader = new FBXLoader();
 const result = { version: 1, fps: FPS, source: 'Mixamo FBX supplied by the project owner', clips: [], meta: {} };
 let forward = 1;
 let standLocalY = null;
+let dstStandHips = null;
 const dstHips = findBone(dst, 'hips');
 
 // The idle clip defines the standing hips height used for clamping jumps.
@@ -162,6 +179,13 @@ for (const f of order) {
   // Drop scale tracks and finger tracks (the Meshy rig has no fingers).
   clip.tracks = clip.tracks.filter((t) => !/\.scale$/.test(t.name) && !/Hand(Thumb|Index|Middle|Ring|Pinky)/.test(t.name));
 
+  if (TRIM[name]) {
+    const [a, b] = TRIM[name];
+    const fps = 30;
+    const sub = THREE.AnimationUtils.subclip(clip, name, Math.round(a * fps), Math.round(b * fps), fps);
+    clip.tracks = sub.tracks;
+    clip.duration = sub.duration;
+  }
   const restHips = new THREE.Vector3().setFromMatrixPosition(findBone(src, 'hips').matrixWorld).applyMatrix4(new THREE.Matrix4().copy(src.matrixWorld).invert()).y;
   const motion = sampleMotion(src, clip);
   const meta = measure(name, motion, restHips);
@@ -180,6 +204,12 @@ for (const f of order) {
   fixRoot(out, ROOT[name] ?? 'keepY', dstHips.name, standLocalY ?? Infinity);
   out.optimize();
   result.clips.push(THREE.AnimationClip.toJSON(out));
+  if (meta.path) {
+    // Source units → metres on our rig (ratio of standing hips heights).
+    const k = (dstStandHips ?? 0.98) / restHips;
+    meta.path = meta.path.map(([t, y, z]) => [t, y * k, z * k]);
+  }
+  if (name === 'Idle') dstStandHips = new THREE.Vector3().setFromMatrixPosition(dstHips.matrixWorld).applyMatrix4(new THREE.Matrix4().copy(dst.matrixWorld).invert()).y;
   result.meta[name] = meta;
   console.log(name.padEnd(22), JSON.stringify(meta));
 }

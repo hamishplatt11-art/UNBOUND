@@ -11,6 +11,7 @@ export interface ClipMeta {
   recovered?: number;
   slideStart?: number;
   slideEnd?: number;
+  path?: [number, number, number][];
 }
 
 /** What the animation system needs to know each frame. Comes from the physics body, never the reverse. */
@@ -36,6 +37,10 @@ export interface AnimInput {
   climbed: boolean;
   /** Yaw rate rad/s (lean into turns). */
   turnRate: number;
+  /** Climb clip time while climbing a ledge, else null. */
+  climbTime: number | null;
+  /** Hauling a team-mate up the chain. */
+  pulling: boolean;
 }
 
 export const EMOTES = [
@@ -69,7 +74,7 @@ const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
 
-type OverrideKind = 'jump' | 'fall' | 'land' | 'slide' | 'emote';
+type OverrideKind = 'jump' | 'fall' | 'land' | 'slide' | 'emote' | 'hang' | 'climb' | 'pull';
 
 interface Override {
   kind: OverrideKind;
@@ -138,7 +143,7 @@ export class CharacterAnimator {
     this.mixer = new THREE.AnimationMixer(model);
     for (const clip of clips) {
       const a = this.mixer.clipAction(clip);
-      const loop = /^(Idle|Walking|Running|Crouched_Walking|Low_Crawl|Belly_Dance|Macarena_Dance)$/.test(clip.name);
+      const loop = /^(Idle|Walking|Running|Crouched_Walking|Low_Crawl|Belly_Dance|Macarena_Dance|Floating|Pulling_A_Rope)$/.test(clip.name);
       a.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
       a.clampWhenFinished = !loop;
       a.enabled = true;
@@ -297,13 +302,32 @@ export class CharacterAnimator {
     }
     if (s.climbed) this.w.climb = 1;
 
+    // Climbing a ledge: the clip is driven by the physics climb time.
+    cur = this.current();
+    if (s.climbTime !== null) {
+      if (cur?.kind !== 'climb') this.push('climb', 'Climbing', { manual: true, fadeIn: 0.12, fadeOut: 0.3, start: s.climbTime });
+    } else if (cur?.kind === 'climb') {
+      this.release(cur);
+      this.airTime = 0;
+    }
+    // Hanging off the chain: the floating/dangling loop.
+    cur = this.current();
+    if (s.hanging && s.climbTime === null) {
+      if (cur?.kind !== 'hang') this.push('hang', 'Floating', { fadeIn: 0.3, fadeOut: 0.25, start: Math.random() * 2 });
+    } else if (cur?.kind === 'hang') this.release(cur);
+    // Hauling on the chain.
+    cur = this.current();
+    if (s.pulling && s.grounded) {
+      if (cur?.kind !== 'pull') this.push('pull', 'Pulling_A_Rope', { fadeIn: 0.15, fadeOut: 0.35, start: 0, timeScale: 1.3 });
+    } else if (cur?.kind === 'pull') this.release(cur);
+
     cur = this.current();
     // Airborne without a jump (walked off an edge, knocked off) or a fall that outlasts the jump arc.
-    if (!s.grounded && !s.hanging) {
+    if (!s.grounded && !s.hanging && s.climbTime === null) {
       this.airTime += dt;
       if ((!cur || cur.kind === 'land' || cur.kind === 'emote' || cur.kind === 'slide') && this.airTime > 0.18 && s.vy < -2) this.push('fall', 'Falling_To_Roll', { manual: true, fadeIn: 0.25, start: 0 });
       else if (cur?.kind === 'jump' && cur.manual && cur.jumpV0 && s.vy < -cur.jumpV0 * 1.25) this.push('fall', 'Falling_To_Roll', { manual: true, fadeIn: 0.3, start: 0 });
-    } else if (s.hanging && cur && (cur.kind === 'fall' || cur.kind === 'jump')) this.release(cur);
+    }
 
     // Slides.
     cur = this.current();
@@ -341,6 +365,8 @@ export class CharacterAnimator {
         const end = m.recovered ?? m.duration;
         const canCut = !s.stunned && s.targetSpeed > 0.1 && cur.age > 0.25;
         if (a.time >= end - 0.05 || canCut || !s.grounded) this.release(cur);
+      } else if (cur.kind === 'climb') {
+        a.time = Math.min(s.climbTime ?? a.time, a.getClip().duration - 0.001);
       } else if (cur.kind === 'emote') {
         if (a.loop === THREE.LoopOnce && a.time >= a.getClip().duration - 0.02) this.stopEmote();
       }
@@ -451,7 +477,6 @@ export class CharacterAnimator {
     const B = this.bones;
     const w = this.w;
     this.root.updateMatrixWorld(true);
-    const t = this.time;
 
     // Small landing compression (big landings use clips).
     if (w.land > 0.01) {
@@ -460,22 +485,6 @@ export class CharacterAnimator {
       this.rot(B.lLeg, X, 0.6 * w.land);
       this.rot(B.rLeg, X, 0.6 * w.land);
       this.rot(B.spine, X, 0.2 * w.land);
-    }
-    // Hanging from the waist chain: the pull at the belt folds the body slightly (hips flexed,
-    // torso tipped forward), both arms reach straight up to grip the chain, legs hang loose.
-    if (w.hang > 0.01) {
-      const sway = Math.sin(t * 1.7) * 0.07;
-      this.rot(B.lArm, X, -2.95 * w.hang);
-      this.rot(B.rArm, X, -2.95 * w.hang);
-      this.rot(B.lArm, Z, 0.12 * w.hang);
-      this.rot(B.rArm, Z, -0.12 * w.hang);
-      this.rot(B.lFore, X, -0.25 * w.hang);
-      this.rot(B.rFore, X, -0.25 * w.hang);
-      this.rot(B.spine, X, 0.18 * w.hang);
-      this.rot(B.lUpLeg, X, (-0.4 + sway) * w.hang);
-      this.rot(B.rUpLeg, X, (-0.3 - sway) * w.hang);
-      this.rot(B.lLeg, X, 0.35 * w.hang);
-      this.rot(B.rLeg, X, 0.25 * w.hang);
     }
     // Bracing: knees bent a little, lean back away from the chain's pull, hands toward the chain.
     if (w.brace > 0.01 && s.pull.lengthSq() > 1e-6) {
@@ -500,12 +509,6 @@ export class CharacterAnimator {
       this.rot(B.spine, X, 0.12 * w.stumble);
       this.rot(B.lArm, Z, 0.45 * w.stumble);
       this.rot(B.rArm, Z, -0.45 * w.stumble);
-    }
-    // Climb over a ledge: arms reach forward/up.
-    if (w.climb > 0.01) {
-      this.rot(B.lArm, X, -2.0 * w.climb);
-      this.rot(B.rArm, X, -2.0 * w.climb);
-      this.rot(B.spine, X, 0.35 * w.climb);
     }
     // Lean into turns.
     if (Math.abs(w.lean) > 0.005) this.rot(B.spine, Z, -w.lean);

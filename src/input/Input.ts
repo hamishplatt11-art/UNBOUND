@@ -16,6 +16,8 @@ export interface PlayerControls {
   emoteHeld: boolean;
   /** Direct emote pick 1..4 this frame, or 0. */
   emotePick: number;
+  /** Pull key pressed this frame (haul a hanging team-mate). */
+  pullPressed: boolean;
   /** Camera look delta this frame (radians-ish units, already scaled by sensitivity). */
   lookX: number;
   lookY: number;
@@ -35,6 +37,7 @@ export interface KeyLayout {
   crawl: string[];
   emote: string[];
   emotes: string[];
+  pull: string[];
 }
 
 export const LAYOUT_P1: KeyLayout = {
@@ -49,7 +52,8 @@ export const LAYOUT_P1: KeyLayout = {
   crouch: ['KeyC'],
   crawl: ['KeyZ'],
   emote: ['KeyG'],
-  emotes: ['Digit1', 'Digit2', 'Digit3', 'Digit4'],
+  emotes: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'],
+  pull: ['KeyT'],
 };
 
 /** Second keyboard player in local co-op. */
@@ -65,7 +69,8 @@ export const LAYOUT_P2: KeyLayout = {
   crouch: ['ControlRight'],
   crawl: ['Period'],
   emote: [],
-  emotes: ['Numpad1', 'Numpad2', 'Numpad3', 'Numpad4'],
+  emotes: ['Numpad1', 'Numpad2', 'Numpad3', 'Numpad4', 'Numpad5'],
+  pull: ['Slash'],
 };
 
 const DEAD = 0.18;
@@ -133,7 +138,7 @@ export class Input {
 
   /** Read one player's controls for this frame. `pad` is a gamepad index or -1. */
   read(layout: KeyLayout | null, pad: number, withMouse: boolean): PlayerControls {
-    const c: PlayerControls = { moveX: 0, moveY: 0, sprint: false, walk: false, jumpPressed: false, interactPressed: false, crouchPressed: false, crawlPressed: false, emoteHeld: false, emotePick: 0, lookX: 0, lookY: 0, zoom: 0 };
+    const c: PlayerControls = { moveX: 0, moveY: 0, sprint: false, walk: false, jumpPressed: false, interactPressed: false, crouchPressed: false, crawlPressed: false, emoteHeld: false, emotePick: 0, pullPressed: false, lookX: 0, lookY: 0, zoom: 0 };
     if (layout) {
       c.moveX = (this.any(layout.right, this.down) ? 1 : 0) - (this.any(layout.left, this.down) ? 1 : 0);
       c.moveY = (this.any(layout.up, this.down) ? 1 : 0) - (this.any(layout.down, this.down) ? 1 : 0);
@@ -149,6 +154,7 @@ export class Input {
       c.crouchPressed = this.any(layout.crouch, this.pressed);
       c.crawlPressed = this.any(layout.crawl, this.pressed);
       c.emoteHeld = this.any(layout.emote, this.down);
+      c.pullPressed = this.any(layout.pull, this.pressed);
       layout.emotes.forEach((k, i) => {
         if (this.pressed.has(k)) c.emotePick = i + 1;
       });
@@ -176,8 +182,8 @@ export class Input {
         }
         c.sprint ||= btn(10) || btn(5) || btn(7); // L3 / RB / RT
         c.jumpPressed ||= edge(0); // A / Cross
-        c.interactPressed ||= edge(2); // X / Square
         c.crouchPressed ||= edge(1); // B / Circle
+        c.pullPressed ||= edge(2); // X / Square
         c.crawlPressed ||= edge(11); // R3
         c.emoteHeld ||= btn(4); // LB / L1
         c.lookX += ax(2) * this.padSensitivity * (1 / 60);

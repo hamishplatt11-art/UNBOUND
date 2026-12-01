@@ -37,6 +37,7 @@ npm run dev            # http://localhost:5173
 | Walk | Left Alt | | light stick |
 | Crouch / stand (slide when sprinting) | C | Right Ctrl | B / ○ |
 | Crawl / stand | Z | . | R3 |
+| Pull a hanging team-mate up (spam) | T | / | X / □ |
 | Emote wheel | Hold G, aim with mouse, release · or 1–4 | Numpad 1–4 | Hold LB + right stick |
 | Switch character (solo) | Tab | | |
 | Respawn at checkpoint | R | | |

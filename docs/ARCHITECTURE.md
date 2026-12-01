@@ -96,6 +96,9 @@ Which clip plays when:
 | Sprint + C | Sprint To Backslide |
 | Falling (walked off, or longer than a jump) | Falling To Roll (opening frames) |
 | Landing ≥ 9 m/s while moving / not moving | Falling To Roll / Hard Landing (stun) |
+| Team-mate hanging and you spam T | Pulling A Rope (you), Floating (them) |
+| Hanging off the chain | Floating |
+| Climbing a ledge (jump at it, or reach the lip while being pulled) | Climbing (physics follows the clip's hips path) |
 | Emote wheel | Belly Dance, Macarena Dance, Front Flip, Jumping (flip jump), Hard Landing |
 
 ## Multiplayer plan (Phase 2)

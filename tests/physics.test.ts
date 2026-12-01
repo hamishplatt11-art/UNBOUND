@@ -382,3 +382,69 @@ describe('stances, sliding and landings', () => {
     expect(kinds).toEqual(['stand', 'run', 'leap']);
   });
 });
+
+describe('pulling a team-mate up and climbing ledges', () => {
+  /** Ledge: top y = 0 for x < 0; drop to -30 beyond x = 0. */
+  function ledgeSim(): Simulation {
+    const sim = new Simulation(R);
+    sim.pw.addStaticCuboid(10, 1, 10, { x: -10, y: -1, z: 0 });
+    return sim;
+  }
+
+  it('spamming pull hauls a hanging team-mate up and over the lip', () => {
+    const sim = ledgeSim();
+    sim.spawnTeam([
+      { x: -2.5, y: 0.02, z: 0 },
+      { x: 1.2, y: 0.5, z: 0 },
+    ]);
+    stepFor(sim, 3, [NO_INTENT, NO_INTENT]);
+    const b = sim.players[1];
+    expect(b.state).toBe('hanging');
+    const startY = b.feet().y;
+    let climbed = false;
+    let pulling = false;
+    for (let i = 0; i < 60 * 8 && !(b.grounded && b.feet().y > -0.2); i++) {
+      const press = i % 9 === 0; // ~6.7 presses a second
+      sim.step([run(0, 0, { pull: press }), NO_INTENT]);
+      climbed ||= b.events.climbed;
+      pulling ||= sim.players[0].pullingT > 0;
+    }
+    expect(finite(sim)).toBe(true);
+    expect(pulling).toBe(true);
+    expect(b.feet().y).toBeGreaterThan(startY + 1);
+    expect(climbed).toBe(true);
+    stepFor(sim, 0.5, [NO_INTENT, NO_INTENT]);
+    expect(b.grounded).toBe(true);
+    expect(b.feet().y).toBeGreaterThan(-0.1);
+    expect(b.feet().x).toBeLessThan(0);
+  });
+
+  it('without pulling, a hanging team-mate stays hanging', () => {
+    const sim = ledgeSim();
+    sim.spawnTeam([
+      { x: -2.5, y: 0.02, z: 0 },
+      { x: 1.2, y: 0.5, z: 0 },
+    ]);
+    stepFor(sim, 4, [NO_INTENT, NO_INTENT]);
+    expect(sim.players[1].feet().y).toBeLessThan(-1);
+  });
+
+  it('jump + jump at a 1.6 m wall climbs onto it', () => {
+    const sim = floorSim();
+    sim.pw.addStaticCuboid(2, 0.8, 4, { x: 0, y: 0.8, z: 3.3 }); // block: top 1.6, near face z = -0.7
+    sim.spawnTeam([{ x: 0, y: 0.02, z: -1.5 }]);
+    const p = sim.players[0];
+    stepFor(sim, 0.6, [run(0, 1)]);
+    sim.step([run(0, 1, { jump: true })]);
+    let climbed = false;
+    for (let i = 0; i < 40; i++) {
+      sim.step([run(0, 1, { jump: i === 12 })]);
+      climbed ||= p.events.climbed;
+    }
+    expect(climbed).toBe(true);
+    stepFor(sim, 3, [NO_INTENT]);
+    expect(p.climbing).toBe(false);
+    expect(p.grounded).toBe(true);
+    expect(p.feet().y).toBeGreaterThan(1.5);
+  });
+});

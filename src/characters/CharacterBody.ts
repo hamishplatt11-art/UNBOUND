@@ -15,6 +15,28 @@ export interface MoveIntent {
   crouch?: boolean;
   /** True on the step crawl was pressed (toggles going prone). */
   crawl?: boolean;
+  /** True on the step the pull key was pressed (haul a hanging team-mate up). */
+  pull?: boolean;
+}
+
+/** Hips path of the climb relative to the ledge: [time s, height above ledge top m, distance past the edge m]. */
+export type ClimbPath = [number, number, number][];
+
+/** Fallback climb path (used by tests and if the clip data is missing): up the wall, then over. */
+function defaultClimbPath(): ClimbPath {
+  const out: ClimbPath = [];
+  for (let i = 0; i <= 30; i++) {
+    const u = i / 30;
+    const e = u * u * (3 - 2 * u);
+    out.push([u * 1.6, -1.07 + 1.55 * e, -0.3 * Math.sin(Math.PI * Math.min(1, u * 1.4)) + 0.42 * Math.max(0, (u - 0.6) / 0.4)]);
+  }
+  return out;
+}
+
+let CLIMB_PATH: ClimbPath = defaultClimbPath();
+/** Install the climb path measured from the climbing animation. */
+export function setClimbPath(p: ClimbPath | undefined): void {
+  if (p && p.length > 4) CLIMB_PATH = p;
 }
 
 export const NO_INTENT: MoveIntent = { x: 0, z: 0, sprint: false, walk: false, jump: false };
@@ -80,6 +102,15 @@ export class CharacterBody {
   /** Seconds left of a landing roll (momentum kept). */
   rollT = 0;
   readonly events: BodyEvents = { jumped: false, jumpKind: 'stand', landed: 0, landKind: 'soft', stumbled: false, climbed: false, slid: false };
+  /** Seconds left of "being pulled up" after the last pull. */
+  pulledT = 0;
+  /** Seconds left of "pulling" (the puller holds still and faces the chain). */
+  pullingT = 0;
+  private readonly pullFace = { x: 0, z: 1 };
+  private readonly pullDir = { x: 0, z: 0 };
+  /** Clip time of the climb in progress, or null. */
+  climbTime: number | null = null;
+  private climb: { t: number; end: number; ledgeY: number; ex: number; ez: number; dx: number; dz: number; sx: number; sy: number; sz: number; t0: number } | null = null;
 
   private half = CHARACTER.height / 2;
   private sinceGrounded = 99;
@@ -167,6 +198,12 @@ export class CharacterBody {
     ev.stumbled = false;
     ev.climbed = false;
     ev.slid = false;
+    this.pulledT = Math.max(0, this.pulledT - dt);
+    this.pullingT = Math.max(0, this.pullingT - dt);
+    if (this.climb) {
+      this.stepClimb(dt);
+      return;
+    }
 
     this.detectGround();
     const v = this.body.linvel();
@@ -235,7 +272,7 @@ export class CharacterBody {
       speed = intent.walk || mag < 0.45 ? CHARACTER.walkSpeed : intent.sprint ? CHARACTER.sprintSpeed : CHARACTER.runSpeed;
       if (mag < 0.45 && mag > 0) speed = CHARACTER.walkSpeed * (mag / 0.45);
     }
-    if (mag === 0 || this.stunT > 0) speed = 0;
+    if (mag === 0 || this.stunT > 0 || this.pullingT > 0) speed = 0;
     this.targetSpeed = speed;
 
     // Ground (platform) velocity so players ride moving platforms.
@@ -322,18 +359,27 @@ export class CharacterBody {
         this.grounded = false;
         ev.jumped = true;
       }
-    } else if (!this.grounded && this.stance === 'stand' && this.jumpBuffer > 0 && mag > 0 && this.jumpCooldown === 0) {
-      // Ledge climb: reach up and over an edge in front of us (recovering from a hang).
-      const h = this.findLedge(dx, dz);
-      if (h !== null) {
-        const g = -this.pw.world.gravity.y * CHARACTER.gravityScale;
-        nvy = Math.sqrt(2 * g * (h + 0.25));
-        nvx = dx * 2.2;
-        nvz = dz * 2.2;
+    } else if (!this.grounded && this.stance === 'stand' && this.jumpBuffer > 0 && this.jumpCooldown === 0 && (mag > 0 || this.pulledT > 0)) {
+      // Grab a ledge in front of us (or toward whoever is pulling us) and climb it.
+      const cx = mag > 0 ? dx : this.pullDir.x;
+      const cz = mag > 0 ? dz : this.pullDir.z;
+      const l = Math.hypot(cx, cz) > 0.1 ? this.findLedge(cx, cz) : null;
+      if (l) {
         this.jumpBuffer = 0;
-        this.jumpCooldown = 0.6;
-        ev.climbed = true;
+        this.startClimb(l);
+        return;
       }
+    }
+    // Being hauled up to a lip: climb over automatically.
+    if (!this.grounded && this.pulledT > 0 && this.stance === 'stand' && Math.hypot(this.pullDir.x, this.pullDir.z) > 0.1) {
+      const l = this.findLedge(this.pullDir.x, this.pullDir.z);
+      if (l && l.h <= CHARACTER.climbMaxLedge - 0.1) {
+        this.startClimb(l);
+        return;
+      }
+    }
+    if (ev.jumped) {
+      // (jump already applied above)
     } else if (this.grounded) {
       // Stand still on walkable slopes: follow the ground plane instead of letting gravity slide us.
       const n = this.groundNormal;
@@ -343,7 +389,8 @@ export class CharacterBody {
     }
     nvy = Math.max(nvy, -CHARACTER.terminalVelocity);
 
-    this.body.setGravityScale(this.grounded && !ev.jumped ? 0 : CHARACTER.gravityScale, false);
+    const gs = this.grounded && !ev.jumped ? 0 : this.pulledT > 0 ? CHARACTER.gravityScale * CHARACTER.pulledGravity : CHARACTER.gravityScale;
+    this.body.setGravityScale(gs, false);
     this.body.setLinvel({ x: nvx, y: nvy, z: nvz }, true);
     this.expectedVel.x = nvx;
     this.expectedVel.y = nvy;
@@ -351,8 +398,9 @@ export class CharacterBody {
 
     // Face the direction of travel (or the input while braced).
     // With no input the player keeps facing where they were (being dragged doesn't spin them round).
-    const hx = this.stance === 'slide' ? this.slideDir.x : mag > 0 ? dx : 0;
-    const hz = this.stance === 'slide' ? this.slideDir.z : mag > 0 ? dz : 0;
+    // A puller faces along the chain.
+    const hx = this.stance === 'slide' ? this.slideDir.x : this.pullingT > 0 ? this.pullFace.x : mag > 0 ? dx : 0;
+    const hz = this.stance === 'slide' ? this.slideDir.z : this.pullingT > 0 ? this.pullFace.z : mag > 0 ? dz : 0;
     if (Math.hypot(hx, hz) > 0.4 && this.stunT === 0) {
       const want = Math.atan2(hx, hz);
       this.facing = turnToward(this.facing, want, CHARACTER.turnRate * dt);
@@ -387,8 +435,104 @@ export class CharacterBody {
     }
   }
 
+  /** A team-mate hauled on the chain: velocity along the chain toward them, briefly reduced gravity. */
+  applyPull(dir: { x: number; y: number; z: number }): void {
+    const v = this.body.linvel();
+    const along = v.x * dir.x + v.y * dir.y + v.z * dir.z;
+    const add = Math.max(0, Math.min(CHARACTER.pullImpulse, CHARACTER.pullMaxSpeed - along));
+    this.body.setLinvel({ x: v.x + dir.x * add, y: v.y + dir.y * add, z: v.z + dir.z * add }, true);
+    this.pulledT = CHARACTER.pullHold;
+    const h = Math.hypot(dir.x, dir.z);
+    if (h > 0.05) {
+      this.pullDir.x = dir.x / h;
+      this.pullDir.z = dir.z / h;
+    }
+  }
+
+  /** This player is hauling: hold position and face along the chain. */
+  setPulling(face: { x: number; z: number }): void {
+    this.pullingT = 0.6;
+    const h = Math.hypot(face.x, face.z);
+    if (h > 0.05) {
+      this.pullFace.x = face.x / h;
+      this.pullFace.z = face.z / h;
+    }
+  }
+
+  get climbing(): boolean {
+    return this.climb !== null;
+  }
+
+  /**
+   * Climb a ledge by following the climbing clip's own hips path (relative to the ledge), so the
+   * hands meet the edge at any ledge height. The body is kinematic for the climb.
+   */
+  private startClimb(l: { h: number; wallDist: number; dx: number; dz: number }): void {
+    const t = this.body.translation();
+    const feetY = t.y - this.half;
+    const ledgeY = feetY + l.h;
+    const hipsRel = t.y + 0.08 - ledgeY; // our hips relative to the ledge top
+    const path = CLIMB_PATH;
+    // Start where the clip's hips are level with ours (or the first frame if we're lower).
+    let i0 = 0;
+    while (i0 < path.length - 2 && path[i0][1] < hipsRel) i0++;
+    const ex = t.x + l.dx * (l.wallDist + CHARACTER.radius * 0);
+    const ez = t.z + l.dz * (l.wallDist + CHARACTER.radius * 0);
+    this.climb = { t: path[i0][0], t0: path[i0][0], end: path[path.length - 1][0], ledgeY, ex, ez, dx: l.dx, dz: l.dz, sx: t.x, sy: t.y, sz: t.z };
+    this.climbTime = this.climb.t;
+    this.facing = Math.atan2(l.dx, l.dz);
+    this.body.setBodyType(this.pw.R.RigidBodyType.KinematicPositionBased, true);
+    this.events.climbed = true;
+    this.state = 'airborne';
+  }
+
+  private stepClimb(dt: number): void {
+    const c = this.climb!;
+    c.t = Math.min(c.end, c.t + dt * CHARACTER.climbSpeed);
+    this.climbTime = c.t;
+    const path = CLIMB_PATH;
+    let i = 0;
+    while (i < path.length - 2 && path[i + 1][0] < c.t) i++;
+    const a = path[i];
+    const b = path[i + 1];
+    const u = Math.min(1, Math.max(0, (c.t - a[0]) / Math.max(1e-6, b[0] - a[0])));
+    const y = a[1] + (b[1] - a[1]) * u;
+    const z = a[2] + (b[2] - a[2]) * u;
+    // Clip "z" is distance past the edge toward the ledge (negative = out from the wall).
+    let px = c.ex + c.dx * (z - CHARACTER.radius * 0.0);
+    let py = c.ledgeY + y - 0.08;
+    let pz = c.ez + c.dz * (z - CHARACTER.radius * 0.0);
+    // Ease in from where we actually were over the first 0.2 s of the climb.
+    const blend = Math.min(1, (c.t - c.t0) / (0.2 * CHARACTER.climbSpeed));
+    if (blend < 1) {
+      const k = blend * blend * (3 - 2 * blend);
+      px = c.sx + (px - c.sx) * k;
+      py = c.sy + (py - c.sy) * k;
+      pz = c.sz + (pz - c.sz) * k;
+    }
+    this.body.setNextKinematicTranslation({ x: px, y: py, z: pz });
+    this.state = 'airborne';
+    if (c.t >= c.end) {
+      // Done: back to a normal dynamic body, standing on top, keeping a little forward motion.
+      this.body.setBodyType(this.pw.R.RigidBodyType.Dynamic, true);
+      this.body.setTranslation({ x: px, y: py + 0.03, z: pz }, true);
+      this.body.setLinvel({ x: c.dx * 0.8, y: 0, z: c.dz * 0.8 }, true);
+      this.cmd.x = c.dx * 0.8;
+      this.cmd.z = c.dz * 0.8;
+      this.climb = null;
+      this.climbTime = null;
+      this.sinceGrounded = 0;
+      this.wasGrounded = true;
+      this.jumpCooldown = 0.3;
+    }
+  }
+
   /** Run after `world.step()`: notices yanks the player did not ask for. */
   postStep(): void {
+    if (this.climb) {
+      this.state = 'airborne';
+      return;
+    }
     const v = this.body.linvel();
     const jerk = Math.hypot(v.x - this.expectedVel.x, v.z - this.expectedVel.z);
     if (jerk > CHARACTER.stumbleThreshold && this.stumbleCooldown === 0 && this.stance !== 'slide') {
@@ -397,26 +541,35 @@ export class CharacterBody {
       this.events.stumbled = true;
     }
     if (this.grounded) this.state = this.stumbleT > 0 ? 'stumbling' : 'grounded';
-    else if (this.chainSupport && Math.abs(v.y) < 1.2) this.state = 'hanging';
+    else if (this.chainSupport && (Math.abs(v.y) < 1.2 || this.pulledT > 0)) this.state = 'hanging';
     else this.state = this.stumbleT > 0 ? 'stumbling' : 'airborne';
   }
 
-  /** Height of a climbable ledge top above our feet in direction (dx, dz), or null. */
-  private findLedge(dx: number, dz: number): number | null {
+  /** A climbable ledge in direction (dx, dz): its height above our feet and how far away the wall is. */
+  private findLedge(dx: number, dz: number): { h: number; wallDist: number; dx: number; dz: number } | null {
     const R = this.pw.R;
     const t = this.body.translation();
     const feetY = t.y - this.half;
-    // Must be up against something.
-    const wall = this.pw.world.castRay(new R.Ray(t, { x: dx, y: 0, z: dz }), CHARACTER.radius + 0.4, true, undefined, Groups.queryWorld, undefined, this.body);
-    const wallLow = this.pw.world.castRay(new R.Ray({ x: t.x, y: t.y - 0.5, z: t.z }, { x: dx, y: 0, z: dz }), CHARACTER.radius + 0.4, true, undefined, Groups.queryWorld, undefined, this.body);
-    if (!wall && !wallLow) return null;
-    const reach = 2.25;
-    const ox = t.x + dx * (CHARACTER.radius + 0.4);
-    const oz = t.z + dz * (CHARACTER.radius + 0.4);
-    const hit = this.pw.world.castRayAndGetNormal(new R.Ray({ x: ox, y: feetY + reach, z: oz }, { x: 0, y: -1, z: 0 }), reach - 0.45, true, undefined, Groups.queryWorld);
+    // Must be up against something (check at chest and at the hips).
+    const range = CHARACTER.radius + 0.45;
+    let wallDist = Infinity;
+    for (const yo of [0.3, -0.3, -0.7]) {
+      const hit = this.pw.world.castRay(new R.Ray({ x: t.x, y: t.y + yo, z: t.z }, { x: dx, y: 0, z: dz }), range, true, undefined, Groups.queryWorld, undefined, this.body);
+      if (hit) wallDist = Math.min(wallDist, hit.timeOfImpact);
+    }
+    if (!Number.isFinite(wallDist)) return null;
+    const reach = CHARACTER.climbMaxLedge + 0.1;
+    const ox = t.x + dx * (wallDist + 0.12);
+    const oz = t.z + dz * (wallDist + 0.12);
+    const hit = this.pw.world.castRayAndGetNormal(new R.Ray({ x: ox, y: feetY + reach, z: oz }, { x: 0, y: -1, z: 0 }), reach - CHARACTER.climbMinLedge + 0.05, true, undefined, Groups.queryWorld);
     if (!hit || hit.normal.y < 0.8 || hit.timeOfImpact < 0.02) return null;
     const h = reach - hit.timeOfImpact;
-    return h >= 0.45 && h <= 1.7 ? h : null;
+    if (h < CHARACTER.climbMinLedge || h > CHARACTER.climbMaxLedge) return null;
+    // Room to stand on top?
+    const top = { x: ox + dx * 0.3, y: feetY + h + CHARACTER.height / 2 + 0.05, z: oz + dz * 0.3 };
+    const shape = new R.Capsule(CHARACTER.height / 2 - CHARACTER.radius, CHARACTER.radius * 0.9);
+    if (this.pw.world.intersectionWithShape(top, { x: 0, y: 0, z: 0, w: 1 }, shape, undefined, Groups.queryWorld, undefined, this.body)) return null;
+    return { h, wallDist, dx, dz };
   }
 
   private detectGround(): void {
@@ -437,6 +590,12 @@ export class CharacterBody {
 
   /** Put the body back at a spawn point with no velocity, standing. */
   reset(feet = this.spawn): void {
+    if (this.climb) {
+      this.body.setBodyType(this.pw.R.RigidBodyType.Dynamic, true);
+      this.climb = null;
+      this.climbTime = null;
+    }
+    this.pulledT = this.pullingT = 0;
     this.collider.setHalfHeight(CHARACTER.height / 2 - CHARACTER.radius);
     this.collider.setDensity(densityFor(CHARACTER.height));
     this.half = CHARACTER.height / 2;

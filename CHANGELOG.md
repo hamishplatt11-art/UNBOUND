@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 — pulling, hanging and climbing animations (2026-12-01)
+
+- **Pull a hanging team-mate up:** when your chain-mate is dangling, spam **T** (P2: `/`, pad: X).
+  Each press tugs them up along the chain (gravity is reduced for a moment after each tug, so it
+  has to be spammed); stop and they slide back. The puller plants their feet, faces the chain and
+  plays **Pulling A Rope**. In solo, T always pulls with whichever character is standing.
+- **Hanging** now plays **Floating** (dangling, kicking) instead of a code-made pose.
+- **Climbing:** ledges 0.45–2.15 m high are climbed with the **Climbing** clip. The climb follows
+  the clip's own hips path measured relative to the ledge, so the hands meet the edge at any
+  height (kinematic for the climb). Triggered by jumping at a ledge, or automatically when a pulled
+  team-mate reaches the lip.
+- 17 animation clips; 28 tests (new: pull-up and over the lip, no pull = stays hanging, jump + climb a 1.6 m wall, climb path data).
+
 ## 0.2.2 — animation fixes from a frame-by-frame playtest (2026-12-01)
 
 - **Bodies folding over / hunching:** the animation bake dropped two of the three spine bones

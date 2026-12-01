@@ -262,15 +262,16 @@ const TEMPLATE = /* html */ `
       <tr><td>Walk</td><td>Left Alt</td><td></td><td>light stick</td></tr>
       <tr><td>Crouch / stand (slide when sprinting)</td><td>C</td><td>Right Ctrl</td><td>B / ○</td></tr>
       <tr><td>Crawl / stand</td><td>Z</td><td>.</td><td>R3</td></tr>
+      <tr><td>Pull a hanging team-mate up (spam)</td><td>T</td><td>/</td><td>X / □</td></tr>
       <tr><td>Emote wheel</td><td>Hold G, aim with mouse, release</td><td>Numpad 1–4</td><td>Hold LB + right stick</td></tr>
-      <tr><td>Quick emote</td><td>1 – 4</td><td></td><td></td></tr>
+      <tr><td>Quick emote</td><td>1 – 5</td><td></td><td></td></tr>
       <tr><td>Switch character (solo)</td><td>Tab</td><td></td><td>Y / △</td></tr>
       <tr><td>Zoom</td><td>Mouse wheel</td><td></td><td></td></tr>
       <tr><td>Pause</td><td>Esc</td><td></td><td>Start</td></tr>
       <tr><td>Respawn at checkpoint</td><td>R</td><td></td><td>Back</td></tr>
       <tr><td>Performance / chain debug</td><td>F3 / F4</td><td></td><td></td></tr>
     </table>
-    <p class="fine">Hanging from the chain? Your partner walks away from the edge to haul you up. Press jump at the lip to climb over.<br>
+    <p class="fine">Team-mate hanging off the chain? Spam T to haul them up hand over hand (or walk away from the edge); they climb over the lip when they reach it. Jump at a ledge up to about 2 m high to climb it.<br>
     Jumping from a standstill, a run or a sprint gives different jumps; a sprinting jump is a long leap. Drops over about 3 m end in a roll if you're moving, or a hard landing that stuns you if you're not.</p>
     <button class="back" data-screen="main">Back</button>
   </div>

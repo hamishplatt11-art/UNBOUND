@@ -60,6 +60,16 @@ export const CHARACTER = {
   /** Ground speed thresholds that pick the jump style (animation only — the physics jump is the same). */
   runJumpSpeed: 1.2,
   leapJumpSpeed: 5.2,
+  /** Pulling a hanging team-mate up (spam the pull key): velocity added per press along the chain. */
+  pullImpulse: 1.5,
+  pullMaxSpeed: 3.0,
+  /** Gravity scale on a player being actively pulled (each press holds them for pullHold seconds). */
+  pulledGravity: 0.25,
+  pullHold: 0.35,
+  /** Ledge climbing: highest ledge you can grab (above the feet) and clip playback speed. */
+  climbMaxLedge: 2.15,
+  climbMinLedge: 0.45,
+  climbSpeed: 1.6,
 } as const;
 
 export const CHAIN = {
