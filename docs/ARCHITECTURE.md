@@ -92,11 +92,11 @@ Which clip plays when:
 | Standing still / walking / running / sprinting | Idle / Walking / Running (sprint = faster Running) |
 | Crouched (C), moving or still | Crouched Walking |
 | Prone (Z), moving or still | Low Crawl |
-| Jump from a standstill / a run / a sprint | Jump / Running Jump / Jumping (long leap) |
+| Jump from a standstill / a run or sprint | Jump / Running Jump |
 | Sprint + C | Sprint To Backslide |
 | Falling (walked off, or longer than a jump) | Falling To Roll (opening frames) |
 | Landing ≥ 9 m/s while moving / not moving | Falling To Roll / Hard Landing (stun) |
-| Emote wheel | Belly Dance, Macarena Dance, Front Flip, Hard Landing |
+| Emote wheel | Belly Dance, Macarena Dance, Front Flip, Jumping (flip jump), Hard Landing |
 
 ## Multiplayer plan (Phase 2)
 

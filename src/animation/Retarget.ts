@@ -159,10 +159,13 @@ export function retargetClips(src: THREE.Object3D, clips: THREE.AnimationClip[],
   const heightRatio = dstHipsRefPos.y / Math.max(1e-4, srcHipsRestPos.y);
 
   // Order target bones parent-first so parent world rotations are ready.
+  // (Look bones up by object, not by name: spine keys come from the hierarchy, not the names.)
+  const keyOf = new Map<THREE.Object3D, string>();
+  for (const k of keys) keyOf.set(db.get(k)!, k);
   const ordered: string[] = [];
   dst.traverse((o) => {
-    const k = canonical(o.name);
-    if (keys.includes(k) && db.get(k) === o) ordered.push(k);
+    const k = keyOf.get(o);
+    if (k) ordered.push(k);
   });
 
   // ── 3. Bake each clip ────────────────────────────────────────────────────────────────

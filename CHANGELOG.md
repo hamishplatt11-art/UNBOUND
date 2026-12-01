@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.2 — animation fixes from a frame-by-frame playtest (2026-12-01)
+
+- **Bodies folding over / hunching:** the animation bake dropped two of the three spine bones
+  (Meshy numbers its spine top-down and the bake looked bones up by name). Those bones were never
+  reset by the mixer, so the bracing/hanging/stumble pose layers accumulated on them every frame.
+  The bake now looks bones up by hierarchy; the animator also resets any un-animated bone each frame;
+  a new test checks every clip animates every rig bone. The torso now also gets its real motion.
+- **Sprinting jumps played a flip:** "Jumping" is a flip, not a long jump. Sprint jumps now use
+  Running Jump (driven by the physics arc); "Jumping" moved to the emote wheel as "Flip jump".
+- **Being dragged by the chain:** feet stay planted (a skid) instead of playing a walk cycle, and the
+  player no longer spins round to face the way they're dragged.
+- Bracing and stumbling are much subtler; stumbles need a harder yank and can't retrigger for 1.2 s.
+- Hanging: arms straight up gripping the chain, hips slightly flexed.
+- Animations reset on respawn (no leftover landing/falling pose).
+- `debugApi().preview()` / `debugCam()` test hooks and `tools/burst.mjs` for frame-by-frame review.
+
 ## 0.2.1 — menu fix (2026-12-01)
 
 - **Menu buttons didn't respond to clicks.** The faded-out loading screen stayed on top of the page

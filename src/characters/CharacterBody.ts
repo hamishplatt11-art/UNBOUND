@@ -85,6 +85,7 @@ export class CharacterBody {
   private sinceGrounded = 99;
   private jumpBuffer = 0;
   private stumbleT = 0;
+  private stumbleCooldown = 0;
   private jumpCooldown = 0;
   private wasGrounded = false;
   private slideT = 0;
@@ -196,6 +197,7 @@ export class CharacterBody {
     else this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
     this.jumpCooldown = Math.max(0, this.jumpCooldown - dt);
     this.stumbleT = Math.max(0, this.stumbleT - dt);
+    this.stumbleCooldown = Math.max(0, this.stumbleCooldown - dt);
     this.stunT = Math.max(0, this.stunT - dt);
     this.rollT = Math.max(0, this.rollT - dt);
 
@@ -348,8 +350,9 @@ export class CharacterBody {
     this.expectedVel.z = nvz;
 
     // Face the direction of travel (or the input while braced).
-    const hx = this.stance === 'slide' ? this.slideDir.x : mag > 0 ? dx : nvx - px;
-    const hz = this.stance === 'slide' ? this.slideDir.z : mag > 0 ? dz : nvz - pz;
+    // With no input the player keeps facing where they were (being dragged doesn't spin them round).
+    const hx = this.stance === 'slide' ? this.slideDir.x : mag > 0 ? dx : 0;
+    const hz = this.stance === 'slide' ? this.slideDir.z : mag > 0 ? dz : 0;
     if (Math.hypot(hx, hz) > 0.4 && this.stunT === 0) {
       const want = Math.atan2(hx, hz);
       this.facing = turnToward(this.facing, want, CHARACTER.turnRate * dt);
@@ -388,8 +391,9 @@ export class CharacterBody {
   postStep(): void {
     const v = this.body.linvel();
     const jerk = Math.hypot(v.x - this.expectedVel.x, v.z - this.expectedVel.z);
-    if (jerk > CHARACTER.stumbleThreshold && this.stumbleT === 0 && this.stance !== 'slide') {
+    if (jerk > CHARACTER.stumbleThreshold && this.stumbleCooldown === 0 && this.stance !== 'slide') {
       this.stumbleT = CHARACTER.stumbleTime;
+      this.stumbleCooldown = 1.2;
       this.events.stumbled = true;
     }
     if (this.grounded) this.state = this.stumbleT > 0 ? 'stumbling' : 'grounded';

@@ -2,7 +2,7 @@
 
 ## Automated (run on 2026-12-01, all passing)
 
-`npm test` — 22 tests (Vitest, headless Rapier, no browser):
+`npm test` — 25 tests (Vitest, headless Rapier, no browser):
 
 | Test | What it proves |
 |---|---|
@@ -24,6 +24,7 @@
 | crawl | Z goes prone and passes a 0.85 m tunnel |
 | big landings | Running drop → roll; straight drop → hard landing with stun |
 | jump styles | Standing / running / sprinting jumps report stand / run / leap |
+| animation data ×3 | All 14 clips present; every clip animates every rig bone; timing metadata sane |
 | fixed step loop | Whole steps, alpha in [0,1), catch-up capped |
 | lobby server ×2 | Create/join by code, roster, relay, host hand-over, bad code rejected |
 

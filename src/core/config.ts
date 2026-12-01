@@ -38,7 +38,7 @@ export const CHARACTER = {
   /** Seconds of reduced control after being yanked by the chain. */
   stumbleTime: 0.45,
   /** A sudden velocity change bigger than this (m/s) that the player did not ask for causes a stumble. */
-  stumbleThreshold: 3.2,
+  stumbleThreshold: 4.2,
   turnRate: 11,
   /** Capsule heights per stance (metres). Low = crawling or sliding. */
   crouchHeight: 1.2,

@@ -42,6 +42,7 @@ export const EMOTES = [
   { id: 'Belly_Dance', label: 'Belly dance', loop: true },
   { id: 'Macarena_Dance', label: 'Macarena', loop: true },
   { id: 'Front_Flip', label: 'Front flip', loop: false },
+  { id: 'Jumping', label: 'Flip jump', loop: false },
   { id: 'Hard_Landing', label: 'Hero landing', loop: false },
 ] as const;
 export type EmoteId = (typeof EMOTES)[number]['id'];
@@ -113,6 +114,8 @@ export class CharacterAnimator {
   private airTime = 0;
   private time = 0;
   emote: EmoteId | null = null;
+  /** Overlay bones that no clip animates: restored to rest each frame so overlays can't accumulate. */
+  private readonly unanimated: { bone: THREE.Bone; rest: THREE.Quaternion; restPos: THREE.Vector3 }[] = [];
   private readonly q = new THREE.Quaternion();
   private readonly pq = new THREE.Quaternion();
   private readonly axis = new THREE.Vector3();
@@ -144,6 +147,13 @@ export class CharacterAnimator {
       this.actions.set(clip.name, a);
     }
     this.actions.get('Idle')?.setEffectiveWeight(1);
+    const animated = new Set(clips.flatMap((c) => c.tracks.map((t) => t.name.split('.')[0])));
+    for (const b of new Set(Object.values(this.bones))) {
+      if (b && !animated.has(b.name)) {
+        this.unanimated.push({ bone: b, rest: b.quaternion.clone(), restPos: b.position.clone() });
+        console.warn(`[animation] no clip animates bone "${b.name}"`);
+      }
+    }
     for (const k of ['Walking', 'Running', 'Crouched_Walking', 'Low_Crawl']) {
       const clip = this.actions.get(k)?.getClip();
       const v = clip ? this.measureStride(clip, model) : null;
@@ -186,6 +196,18 @@ export class CharacterAnimator {
     for (const a of this.actions.values()) a.setEffectiveWeight(0);
     this.actions.get('Idle')?.setEffectiveWeight(1);
     this.mixer.setTime(0);
+  }
+
+  /** Drop every action and overlay (after a respawn). */
+  reset(): void {
+    for (const o of this.overrides) o.action.setEffectiveWeight(0);
+    this.overrides = [];
+    this.emote = null;
+    this.airTime = 0;
+    this.locoSpeed = 0;
+    for (const k of Object.keys(this.w) as (keyof typeof this.w)[]) this.w[k] = 0;
+    this.stanceW.stand = 1;
+    this.stanceW.crouch = this.stanceW.crawl = 0;
   }
 
   has(name: string): boolean {
@@ -251,7 +273,7 @@ export class CharacterAnimator {
     // ── Events → action layer ────────────────────────────────────────────────────────────
     if (s.jumped) {
       this.emote = null;
-      const clip = s.jumped === 'leap' ? 'Jumping' : s.jumped === 'run' ? 'Running_Jump' : 'Jump';
+      const clip = s.jumped === 'stand' ? 'Jump' : 'Running_Jump';
       const o = this.push('jump', clip, { manual: true, fadeIn: 0.08, start: this.meta[clip]?.takeoff ?? 0 });
       if (o) o.jumpV0 = Math.max(3, s.vy);
       this.airTime = 0;
@@ -348,7 +370,9 @@ export class CharacterAnimator {
     for (const key of ['stand', 'crouch', 'crawl'] as const) this.stanceW[key] += ((st === key ? 1 : 0) - this.stanceW[key]) * k(9);
     const sw = this.stanceW.stand + this.stanceW.crouch + this.stanceW.crawl || 1;
 
-    const groundSpeed = s.grounded ? Math.max(s.speed, s.targetSpeed > 0 ? Math.min(s.targetSpeed, s.speed + 0.5) : 0) : this.locoSpeed;
+    // Dragged by the chain without asking to move: feet stay planted (a skid), no walk cycle.
+    const dragged = s.targetSpeed === 0 && s.pull.length() > 0.25;
+    const groundSpeed = !s.grounded ? this.locoSpeed : dragged ? 0 : Math.max(s.speed, s.targetSpeed > 0 ? Math.min(s.targetSpeed, s.speed + 0.5) : 0);
     this.locoSpeed += (groundSpeed - this.locoSpeed) * k(s.grounded ? 12 : 3);
     const v = this.locoSpeed;
     const nw = this.natural.Walking;
@@ -394,13 +418,17 @@ export class CharacterAnimator {
       a.timeScale = v < 0.08 ? 0 : THREE.MathUtils.clamp(v / this.natural[name], 0.3, 2);
     }
 
+    for (const u of this.unanimated) {
+      u.bone.quaternion.copy(u.rest);
+      u.bone.position.copy(u.restPos);
+    }
     this.mixer.update(dt);
 
     // ── Procedural layer ─────────────────────────────────────────────────────────────────
     const w = this.w;
     w.hang += ((s.hanging ? 1 : 0) - w.hang) * k(6);
     const pullStrength = s.pull.length();
-    w.brace += ((s.grounded && s.stance === 'stand' && !this.current() ? Math.min(1, pullStrength) : 0) - w.brace) * k(6);
+    w.brace += ((s.grounded && s.stance === 'stand' && !this.current() ? Math.min(1, Math.max(0, pullStrength - 0.15) * 1.2) : 0) - w.brace) * k(5);
     w.stumble += ((s.stumbling && s.stance === 'stand' ? 1 : 0) - w.stumble) * k(10);
     w.lean += (THREE.MathUtils.clamp(s.turnRate * 0.08 * Math.min(1, v / 3), -0.25, 0.25) * (s.stance === 'stand' ? 1 : 0) - w.lean) * k(6);
     w.land *= Math.exp(-dt * 6);
@@ -433,45 +461,45 @@ export class CharacterAnimator {
       this.rot(B.rLeg, X, 0.6 * w.land);
       this.rot(B.spine, X, 0.2 * w.land);
     }
-    // Hanging from the chain: both arms up gripping it, legs hanging loose, slight sway.
+    // Hanging from the waist chain: the pull at the belt folds the body slightly (hips flexed,
+    // torso tipped forward), both arms reach straight up to grip the chain, legs hang loose.
     if (w.hang > 0.01) {
-      const sway = Math.sin(t * 1.7) * 0.08;
-      this.rot(B.lArm, X, -2.6 * w.hang);
-      this.rot(B.rArm, X, -2.6 * w.hang);
-      this.rot(B.lArm, Z, -0.25 * w.hang);
-      this.rot(B.rArm, Z, 0.25 * w.hang);
-      this.rot(B.lFore, X, -0.5 * w.hang);
-      this.rot(B.rFore, X, -0.5 * w.hang);
-      this.rot(B.lUpLeg, X, (-0.25 + sway) * w.hang);
-      this.rot(B.rUpLeg, X, (-0.05 - sway) * w.hang);
-      this.rot(B.lLeg, X, 0.45 * w.hang);
+      const sway = Math.sin(t * 1.7) * 0.07;
+      this.rot(B.lArm, X, -2.95 * w.hang);
+      this.rot(B.rArm, X, -2.95 * w.hang);
+      this.rot(B.lArm, Z, 0.12 * w.hang);
+      this.rot(B.rArm, Z, -0.12 * w.hang);
+      this.rot(B.lFore, X, -0.25 * w.hang);
+      this.rot(B.rFore, X, -0.25 * w.hang);
+      this.rot(B.spine, X, 0.18 * w.hang);
+      this.rot(B.lUpLeg, X, (-0.4 + sway) * w.hang);
+      this.rot(B.rUpLeg, X, (-0.3 - sway) * w.hang);
+      this.rot(B.lLeg, X, 0.35 * w.hang);
       this.rot(B.rLeg, X, 0.25 * w.hang);
-      this.rot(B.spine, X, 0.12 * w.hang);
     }
-    // Bracing: knees bent, lean away from the chain's pull, arms forward to hold it.
+    // Bracing: knees bent a little, lean back away from the chain's pull, hands toward the chain.
     if (w.brace > 0.01 && s.pull.lengthSq() > 1e-6) {
       const local = this.tmp.copy(s.pull).setY(0);
       if (local.lengthSq() > 1e-6) {
         local.normalize().applyQuaternion(this.root.quaternion.clone().invert());
         const axis = new THREE.Vector3().crossVectors(local, Y).normalize();
-        this.rot(B.lUpLeg, X, -0.3 * w.brace);
-        this.rot(B.rUpLeg, X, -0.3 * w.brace);
-        this.rot(B.lLeg, X, 0.5 * w.brace);
-        this.rot(B.rLeg, X, 0.5 * w.brace);
-        this.rot(B.spine, axis, 0.28 * w.brace);
-        this.rot(B.spine1, axis, 0.12 * w.brace);
-        this.rot(B.lArm, X, -0.9 * w.brace);
-        this.rot(B.rArm, X, -0.9 * w.brace);
-        this.rot(B.lFore, X, -0.7 * w.brace);
-        this.rot(B.rFore, X, -0.7 * w.brace);
+        this.rot(B.lUpLeg, X, -0.18 * w.brace);
+        this.rot(B.rUpLeg, X, -0.18 * w.brace);
+        this.rot(B.lLeg, X, 0.3 * w.brace);
+        this.rot(B.rLeg, X, 0.3 * w.brace);
+        this.rot(B.spine, axis, 0.14 * w.brace);
+        this.rot(B.spine1, axis, 0.06 * w.brace);
+        this.rot(B.lArm, X, -0.35 * w.brace);
+        this.rot(B.rArm, X, -0.35 * w.brace);
+        this.rot(B.lFore, X, -0.45 * w.brace);
+        this.rot(B.rFore, X, -0.45 * w.brace);
       }
     }
-    // Stumble: torso pitches and arms windmill briefly.
+    // Stumble: a short off-balance lurch (arms out a little), not a windmill.
     if (w.stumble > 0.01) {
-      const f = Math.sin(t * 14);
-      this.rot(B.spine, X, 0.3 * w.stumble);
-      this.rot(B.lArm, Z, (0.9 + f * 0.4) * w.stumble);
-      this.rot(B.rArm, Z, -(0.9 - f * 0.4) * w.stumble);
+      this.rot(B.spine, X, 0.12 * w.stumble);
+      this.rot(B.lArm, Z, 0.45 * w.stumble);
+      this.rot(B.rArm, Z, -0.45 * w.stumble);
     }
     // Climb over a ledge: arms reach forward/up.
     if (w.climb > 0.01) {

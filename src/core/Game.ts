@@ -83,6 +83,9 @@ export class Game {
   private last = performance.now();
   private frameTimes: number[] = [];
   private gltf!: GLTF;
+  /** Test hook: a stand-alone character driven by a scripted AnimInput, and a fixed camera. */
+  private preview: { visual: CharacterVisual; input: AnimInput; pos: THREE.Vector3 } | null = null;
+  private debugCam: { pos: THREE.Vector3; look: THREE.Vector3 } | null = null;
   private animMeta: Record<string, ClipMeta> = {};
   private characterYaw = 0;
   private menuOrbit = 0;
@@ -376,7 +379,12 @@ export class Game {
     this.interp.snap();
     this.captureChains(true);
     this.cam.snap();
-    this.views.forEach((v, i) => (v.visual.root.rotation.y = this.sim.players[i].facing = 0));
+    this.views.forEach((v, i) => {
+      v.visual.root.rotation.y = this.sim.players[i].facing = 0;
+      v.visual.animator.reset();
+      v.anim.jumped = null;
+      v.anim.landed = 0;
+    });
     if (!silent) this.ui.toast(cp.name, 'Respawned');
   }
 
@@ -410,6 +418,17 @@ export class Game {
     if (this.mode === 'menu') this.menuFrame(dt);
     else this.playFrame(dt);
 
+    if (this.preview) {
+      const pv = this.preview;
+      pv.visual.update(dt, pv.pos, pv.input);
+      pv.input.jumped = null;
+      pv.input.landed = 0;
+      pv.input.climbed = false;
+    }
+    if (this.debugCam) {
+      this.cam.camera.position.copy(this.debugCam.pos);
+      this.cam.camera.lookAt(this.debugCam.look);
+    }
     this.renderer.renderer.info.reset();
     this.renderer.render();
     this.audio.setListener(this.cam.camera);
@@ -820,6 +839,28 @@ export class Game {
         this.respawn(true);
       },
       emote: (player: number, k: number) => this.views[player].visual.animator.playEmote(EMOTES[k].id),
+      /** Spawn/update a preview character driven by a scripted animation input (animation review). */
+      preview: (input: Partial<AnimInput> | null, at = { x: 0, y: 0, z: -3 }) => {
+        if (!input) {
+          if (this.preview) this.scene.remove(this.preview.visual.root);
+          this.preview = null;
+          return;
+        }
+        if (!this.preview) {
+          const visual = new CharacterVisual(this.gltf, this.mats, null, this.characterYaw, this.animMeta);
+          this.scene.add(visual.root);
+          const base: AnimInput = { facing: Math.PI / 2, speed: 0, targetSpeed: 0, vy: 0, grounded: true, hanging: false, stumbling: false, stance: 'stand', slideProgress: 0, stunned: false, pull: new THREE.Vector3(), jumped: null, landed: 0, landKind: 'soft', climbed: false, turnRate: 0 };
+          this.preview = { visual, input: base, pos: new THREE.Vector3(at.x, at.y, at.z) };
+          for (const v of this.views) v.visual.root.visible = false;
+          for (const c of this.chainViews) c.visual.mesh.visible = false;
+        }
+        Object.assign(this.preview.input, input);
+        this.preview.pos.set(at.x, at.y, at.z);
+      },
+      previewEmote: (k: number) => this.preview?.visual.animator.playEmote(EMOTES[k].id),
+      debugCam: (pos: number[] | null, look?: number[]) => {
+        this.debugCam = pos ? { pos: new THREE.Vector3(...pos), look: new THREE.Vector3(...(look ?? [0, 1, 0])) } : null;
+      },
       state: () => ({
         mode: this.mode,
         checkpoint: this.checkpoint,
