@@ -1,0 +1,37 @@
+{
+  "name": "unbound",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "UNBOUND: a realistic 3D cooperative chained platformer for the browser",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "server": "node server/server.mjs",
+    "e2e": "node tools/playtest.mjs",
+    "fetch-assets": "bash tools/fetch-assets.sh",
+    "build:artifact": "bash tools/build-artifact.sh"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "three": "^0.187.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
+    "playwright-core": "^1.65.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
