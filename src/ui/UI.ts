@@ -43,7 +43,10 @@ export class UI {
   }
 
   loaded(): void {
-    $('#loading').classList.add('done');
+    const el = $('#loading');
+    el.classList.add('done');
+    // Remove it after the fade so it can never sit invisibly on top of the menu.
+    setTimeout(() => el.remove(), 1000);
   }
 
   // ── Screens ──────────────────────────────────────────────────────────────────────────

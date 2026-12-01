@@ -54,8 +54,25 @@ try {
   await page.waitForTimeout(2500);
   await shot('01_menu');
 
-  await page.evaluate(() => window.unbound.debugApi().start('solo'));
+  // Use the real menu, with real mouse clicks (this is how a player starts the game).
+  await page.waitForTimeout(1200);
+  // Hit test: the element under each menu button's centre must be the button itself (nothing invisible on top).
+  results.hitTest = await page.evaluate(() =>
+    [...document.querySelectorAll('#main nav button')].map((b) => {
+      const r = b.getBoundingClientRect();
+      const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return { label: b.textContent.trim().split(' ')[0], ok: top === b || b.contains(top), top: top?.id || top?.className || top?.tagName };
+    }),
+  );
+  for (const h of results.hitTest) if (!h.ok) errors.push(`menu: "${h.label}" is covered by ${h.top}`);
+  await page.click('#main [data-screen="controls"]', { timeout: 30000 });
+  await page.waitForTimeout(400);
+  if (!(await page.isVisible('#controls'))) errors.push('menu: Controls button did not open the controls screen');
+  await page.click('#controls .back', { timeout: 30000 });
+  await page.waitForTimeout(400);
+  await page.click('#main [data-action="solo"]', { timeout: 30000 });
   await page.waitForTimeout(2500);
+  if ((await state()).mode !== 'solo') errors.push('menu: clicking Play did not start the game');
   await shot('02_start');
   results.start = await state();
   if (results.start.players.some((p) => p.feet.y < -0.2)) errors.push('spawn: a player fell through the floor');

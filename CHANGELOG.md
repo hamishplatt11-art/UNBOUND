@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 — menu fix (2026-12-01)
+
+- **Menu buttons didn't respond to clicks.** The faded-out loading screen stayed on top of the page
+  (a CSS specificity bug kept it clickable) and swallowed every click. It is now removed after
+  fading. The playtest now clicks the real menu buttons and hit-tests every button, instead of
+  starting the game through the debug hook.
+
 ## 0.2.0 — animation set, stances, slides, emotes, The Gallery (2026-12-01)
 
 - **All 14 supplied Mixamo animations in game**, retargeted offline onto the Meshy rig
