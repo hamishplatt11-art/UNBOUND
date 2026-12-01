@@ -1,5 +1,17 @@
 import * as THREE from 'three';
 import { spineChain } from './Retarget';
+import type { JumpKind, LandKind, Stance } from '../characters/CharacterBody';
+
+/** Gameplay timing measured from each source clip by tools/retarget-anims.mjs. */
+export interface ClipMeta {
+  duration: number;
+  takeoff?: number;
+  land?: number;
+  impact?: number;
+  recovered?: number;
+  slideStart?: number;
+  slideEnd?: number;
+}
 
 /** What the animation system needs to know each frame. Comes from the physics body, never the reverse. */
 export interface AnimInput {
@@ -12,36 +24,42 @@ export interface AnimInput {
   grounded: boolean;
   hanging: boolean;
   stumbling: boolean;
-  /** Chain pull on this player, model-independent world direction × strength 0..1. */
+  stance: Stance;
+  slideProgress: number;
+  stunned: boolean;
+  /** Chain pull on this player, world direction × strength 0..1. */
   pull: THREE.Vector3;
   /** Set for one frame. */
-  jumped: boolean;
+  jumped: JumpKind | null;
   landed: number;
+  landKind: LandKind;
   climbed: boolean;
   /** Yaw rate rad/s (lean into turns). */
   turnRate: number;
 }
 
-type BoneKey =
-  | 'hips' | 'spine' | 'spine1' | 'spine2' | 'neck' | 'head'
-  | 'lArm' | 'rArm' | 'lFore' | 'rFore'
-  | 'lUpLeg' | 'rUpLeg' | 'lLeg' | 'rLeg' | 'lFoot' | 'rFoot';
+export const EMOTES = [
+  { id: 'Belly_Dance', label: 'Belly dance', loop: true },
+  { id: 'Macarena_Dance', label: 'Macarena', loop: true },
+  { id: 'Front_Flip', label: 'Front flip', loop: false },
+  { id: 'Hard_Landing', label: 'Hero landing', loop: false },
+] as const;
+export type EmoteId = (typeof EMOTES)[number]['id'];
 
-const BONE_PATTERNS: Record<BoneKey, RegExp> = {
+type BoneKey = 'hips' | 'spine' | 'spine1' | 'spine2' | 'neck' | 'head' | 'lArm' | 'rArm' | 'lFore' | 'rFore' | 'lUpLeg' | 'rUpLeg' | 'lLeg' | 'rLeg' | 'lFoot' | 'rFoot';
+
+const BONE_PATTERNS: Partial<Record<BoneKey, RegExp>> = {
   hips: /hips$/i,
-  spine: /spine$/i,
-  spine1: /spine0?1$/i,
-  spine2: /spine0?2$/i,
   neck: /neck$/i,
   head: /head$/i,
-  lArm: /left_?arm$|leftupperarm$|l_upperarm$/i,
-  rArm: /right_?arm$|rightupperarm$|r_upperarm$/i,
-  lFore: /left_?forearm$|leftlowerarm$|l_forearm$/i,
-  rFore: /right_?forearm$|rightlowerarm$|r_forearm$/i,
-  lUpLeg: /left_?up_?leg$|leftupperleg$|l_thigh$/i,
-  rUpLeg: /right_?up_?leg$|rightupperleg$|r_thigh$/i,
-  lLeg: /left_?leg$|leftlowerleg$|l_calf$/i,
-  rLeg: /right_?leg$|rightlowerleg$|r_calf$/i,
+  lArm: /left_?arm$/i,
+  rArm: /right_?arm$/i,
+  lFore: /left_?forearm$/i,
+  rFore: /right_?forearm$/i,
+  lUpLeg: /left_?up_?leg$/i,
+  rUpLeg: /right_?up_?leg$/i,
+  lLeg: /left_?leg$/i,
+  rLeg: /right_?leg$/i,
   lFoot: /left_?foot$/i,
   rFoot: /right_?foot$/i,
 };
@@ -50,122 +68,291 @@ const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
 
+type OverrideKind = 'jump' | 'fall' | 'land' | 'slide' | 'emote';
+
+interface Override {
+  kind: OverrideKind;
+  action: THREE.AnimationAction;
+  weight: number;
+  target: number;
+  fadeIn: number;
+  fadeOut: number;
+  /** Driven by gameplay phase (time set manually) rather than played. */
+  manual: boolean;
+  age: number;
+  meta: ClipMeta;
+  jumpV0?: number;
+}
+
 /**
  * Animation state machine for a skinned character.
  *
- * Base layer: idle / walk / run clips cross-faded by ground speed, with playback rate matched
- * to the measured stride of each clip so feet don't slide.
- * Overlay layer: physics-driven poses (airborne ascent/descent, landing compression, bracing
- * against chain tension, hanging, stumbling, leaning into turns) blended in with smoothed
- * weights and applied as rotations about model-space axes, so they work on any humanoid rig.
+ * Base layer (cross-faded by stance): standing idle/walk/run blended by speed, crouched walk, low
+ * crawl. Playback rate follows real ground speed using each clip's measured stride, so feet don't
+ * slide; at zero speed the crouch/crawl clips hold their pose.
+ *
+ * Action layer (one at a time, faded in and out): jumps, falls, landings, slides and emotes.
+ * Jumps and slides are *driven by gameplay phase*: the clip time is set from vertical velocity
+ * (0 at take-off → apex → landing) or slide progress, so the motion always matches the physics
+ * whatever the jump height. Landings start at the clip's measured impact frame.
+ *
+ * Procedural layer: bracing against chain tension, hanging, stumbling, leaning into turns.
  */
 export class CharacterAnimator {
   readonly mixer: THREE.AnimationMixer;
   readonly bones: Partial<Record<BoneKey, THREE.Bone>> = {};
-  private readonly actions: Partial<Record<'idle' | 'walk' | 'run', THREE.AnimationAction>> = {};
-  /** Ground speed (m/s) at which each clip's feet stay planted at timeScale 1. */
-  readonly natural = { walk: 1.4, run: 4.2 };
+  private readonly actions = new Map<string, THREE.AnimationAction>();
+  private readonly meta: Record<string, ClipMeta>;
+  /** Ground speed (m/s) at which each locomotion clip's feet stay planted at timeScale 1. */
+  readonly natural: Record<string, number> = { Walking: 1.4, Running: 4.2, Crouched_Walking: 1.0, Low_Crawl: 0.6 };
   private readonly root: THREE.Object3D;
-  private readonly w = { air: 0, fall: 0, hang: 0, brace: 0, land: 0, stumble: 0, climb: 0, lean: 0 };
-  private loco = { speed: 0 };
-  private hipsRest = new THREE.Vector3();
-  private hipsScale = 1;
-  private hasHipsTrack = false;
+  private readonly stanceW = { stand: 1, crouch: 0, crawl: 0 };
+  private overrides: Override[] = [];
+  private readonly w = { hang: 0, brace: 0, land: 0, stumble: 0, climb: 0, lean: 0 };
+  private locoSpeed = 0;
+  private airTime = 0;
   private time = 0;
+  emote: EmoteId | null = null;
   private readonly q = new THREE.Quaternion();
   private readonly pq = new THREE.Quaternion();
   private readonly axis = new THREE.Vector3();
   private readonly tmp = new THREE.Vector3();
 
-  constructor(model: THREE.Object3D, clips: THREE.AnimationClip[], root: THREE.Object3D) {
+  constructor(model: THREE.Object3D, clips: THREE.AnimationClip[], root: THREE.Object3D, meta: Record<string, ClipMeta>) {
     this.root = root;
+    this.meta = meta;
     model.traverse((o) => {
       if (!(o as THREE.Bone).isBone || /spine/i.test(o.name)) return;
       for (const [k, re] of Object.entries(BONE_PATTERNS) as [BoneKey, RegExp][]) {
         if (!this.bones[k] && re.test(o.name)) this.bones[k] = o as THREE.Bone;
       }
     });
-    // Spine by hierarchy, not by name (rigs number their spine bones in opposite directions).
     const spine = spineChain(model) as THREE.Bone[];
     this.bones.spine = spine[0];
     this.bones.spine1 = spine[1];
     this.bones.spine2 = spine[2];
+
     this.mixer = new THREE.AnimationMixer(model);
-    const find = (re: RegExp) => clips.find((c) => re.test(c.name));
-    const map = { idle: find(/idle/i), walk: find(/walk/i), run: find(/run/i) };
-    this.hasHipsTrack = clips.some((c) => c.tracks.some((t) => /hips\.position$/i.test(t.name)));
-    for (const [k, clip] of Object.entries(map) as ['idle' | 'walk' | 'run', THREE.AnimationClip | undefined][]) {
-      if (!clip) continue;
-      const c = stripRootMotion(clip);
-      const a = this.mixer.clipAction(c);
+    for (const clip of clips) {
+      const a = this.mixer.clipAction(clip);
+      const loop = /^(Idle|Walking|Running|Crouched_Walking|Low_Crawl|Belly_Dance|Macarena_Dance)$/.test(clip.name);
+      a.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+      a.clampWhenFinished = !loop;
+      a.enabled = true;
+      a.setEffectiveWeight(0);
       a.play();
-      a.setEffectiveWeight(k === 'idle' ? 1 : 0);
-      this.actions[k] = a;
+      this.actions.set(clip.name, a);
     }
-    const hips = this.bones.hips;
-    if (hips) {
-      this.hipsRest.copy(hips.position);
-      model.updateMatrixWorld(true);
-      this.hipsScale = hips.parent ? hips.parent.getWorldScale(new THREE.Vector3()).y : 1;
+    this.actions.get('Idle')?.setEffectiveWeight(1);
+    for (const k of ['Walking', 'Running', 'Crouched_Walking', 'Low_Crawl']) {
+      const clip = this.actions.get(k)?.getClip();
+      const v = clip ? this.measureStride(clip, model) : null;
+      if (v) this.natural[k] = v;
     }
-    this.measureStrides(map.walk, map.run, model);
+    this.poseRest();
   }
 
   /**
-   * Measure how fast each clip "walks": the fore-aft travel of a foot relative to the hips is one
-   * step length; a cycle has two steps. Matching playback rate to real speed removes foot sliding.
+   * How fast a clip "travels": the fore-aft range of a foot relative to the hips is one step;
+   * a cycle has two. Matching playback rate to real speed removes foot sliding.
    */
-  private measureStrides(walk: THREE.AnimationClip | undefined, run: THREE.AnimationClip | undefined, model: THREE.Object3D): void {
+  private measureStride(clip: THREE.AnimationClip, model: THREE.Object3D): number | null {
     const foot = this.bones.lFoot;
     const hips = this.bones.hips;
-    if (!foot || !hips) return;
-    const measure = (clip: THREE.AnimationClip | undefined): number | null => {
-      if (!clip) return null;
-      const mixer = new THREE.AnimationMixer(model);
-      const a = mixer.clipAction(stripRootMotion(clip));
-      a.play();
-      let min = Infinity;
-      let max = -Infinity;
-      const n = 40;
-      const inv = new THREE.Matrix4();
-      for (let i = 0; i <= n; i++) {
-        mixer.setTime((clip.duration * i) / n);
-        model.updateMatrixWorld(true);
-        inv.copy(this.root.matrixWorld).invert();
-        const f = foot.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
-        const h = hips.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
-        const dz = f.z - h.z;
-        min = Math.min(min, dz);
-        max = Math.max(max, dz);
-      }
-      a.stop();
-      mixer.uncacheRoot(model);
-      const step = max - min;
-      return step > 0.05 ? (2 * step) / clip.duration : null;
-    };
-    const w = measure(walk);
-    const r = measure(run);
-    if (w) this.natural.walk = w;
-    if (r) this.natural.run = r;
-    this.poseRest();
+    if (!foot || !hips) return null;
+    const mixer = new THREE.AnimationMixer(model);
+    const a = mixer.clipAction(clip);
+    a.play();
+    let min = Infinity;
+    let max = -Infinity;
+    const inv = new THREE.Matrix4();
+    for (let i = 0; i <= 40; i++) {
+      mixer.setTime((clip.duration * i) / 40);
+      model.updateMatrixWorld(true);
+      inv.copy(this.root.matrixWorld).invert();
+      const f = foot.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
+      const h = hips.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
+      min = Math.min(min, f.z - h.z);
+      max = Math.max(max, f.z - h.z);
+    }
+    a.stop();
+    mixer.uncacheAction(clip, model);
+    const step = max - min;
+    return step > 0.05 ? (2 * step) / clip.duration : null;
   }
 
   /** Put the skeleton in the first idle frame (used when attaching props). */
   poseRest(): void {
-    for (const a of Object.values(this.actions)) a?.setEffectiveWeight(0);
-    this.actions.idle?.setEffectiveWeight(1);
+    for (const a of this.actions.values()) a.setEffectiveWeight(0);
+    this.actions.get('Idle')?.setEffectiveWeight(1);
     this.mixer.setTime(0);
+  }
+
+  has(name: string): boolean {
+    return this.actions.has(name);
+  }
+
+  // ── Action layer ───────────────────────────────────────────────────────────────────────
+  private push(kind: OverrideKind, clip: string, opts: { fadeIn?: number; fadeOut?: number; manual?: boolean; start?: number; timeScale?: number } = {}): Override | null {
+    const action = this.actions.get(clip);
+    if (!action) return null;
+    for (const o of this.overrides) o.target = 0;
+    // Re-use the entry if this clip is already active (e.g. falling → falling).
+    let o = this.overrides.find((x) => x.action === action);
+    if (!o) {
+      o = { kind, action, weight: 0, target: 1, fadeIn: 0.12, fadeOut: 0.2, manual: false, age: 0, meta: this.meta[clip] ?? { duration: action.getClip().duration } };
+      this.overrides.push(o);
+    }
+    o.kind = kind;
+    o.target = 1;
+    o.age = 0;
+    o.manual = !!opts.manual;
+    o.fadeIn = opts.fadeIn ?? 0.12;
+    o.fadeOut = opts.fadeOut ?? 0.2;
+    action.reset();
+    action.paused = o.manual;
+    action.timeScale = opts.timeScale ?? 1;
+    action.time = opts.start ?? 0;
+    action.enabled = true;
+    action.setEffectiveWeight(o.weight);
+    return o;
+  }
+
+  private current(): Override | undefined {
+    return this.overrides.find((o) => o.target > 0);
+  }
+
+  private release(o: Override | undefined): void {
+    if (o) o.target = 0;
+  }
+
+  playEmote(id: EmoteId): boolean {
+    const a = this.actions.get(id);
+    if (!a) return false;
+    const loop = EMOTES.find((e) => e.id === id)?.loop ?? false;
+    a.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+    a.clampWhenFinished = !loop;
+    this.emote = id;
+    this.push('emote', id, { fadeIn: 0.25, fadeOut: 0.3, start: 0 });
+    return true;
+  }
+
+  stopEmote(): void {
+    const o = this.current();
+    if (o?.kind === 'emote') this.release(o);
+    this.emote = null;
   }
 
   update(dt: number, s: AnimInput): void {
     this.time += dt;
     const k = (rate: number) => 1 - Math.exp(-rate * dt);
+    let cur = this.current();
 
-    // ── Base locomotion blend ──────────────────────────────────────────────────────────
-    const groundSpeed = s.grounded ? Math.max(s.speed, s.targetSpeed > 0 ? Math.min(s.targetSpeed, s.speed + 0.6) : 0) : this.loco.speed;
-    this.loco.speed += (groundSpeed - this.loco.speed) * k(s.grounded ? 12 : 3);
-    const v = this.loco.speed;
-    const { walk: nw, run: nr } = this.natural;
+    // ── Events → action layer ────────────────────────────────────────────────────────────
+    if (s.jumped) {
+      this.emote = null;
+      const clip = s.jumped === 'leap' ? 'Jumping' : s.jumped === 'run' ? 'Running_Jump' : 'Jump';
+      const o = this.push('jump', clip, { manual: true, fadeIn: 0.08, start: this.meta[clip]?.takeoff ?? 0 });
+      if (o) o.jumpV0 = Math.max(3, s.vy);
+      this.airTime = 0;
+    }
+    if (s.landed > 0) {
+      cur = this.current();
+      if (s.landKind === 'roll') this.push('land', 'Falling_To_Roll', { start: this.meta.Falling_To_Roll?.impact ?? 0, timeScale: 1.15, fadeIn: 0.06 });
+      else if (s.landKind === 'hard') this.push('land', 'Hard_Landing', { start: this.meta.Hard_Landing?.impact ?? 0, fadeIn: 0.06 });
+      else {
+        if (cur?.kind === 'jump' && cur.meta.land !== undefined) {
+          // Soft landing: let the jump clip play its own landing for a moment, then hand back.
+          cur.manual = false;
+          cur.action.paused = false;
+          cur.action.time = cur.meta.land;
+          cur.action.timeScale = s.speed > 1 ? 1.6 : 1.1;
+          cur.age = 0;
+        } else if (cur?.kind === 'fall') this.release(cur);
+        this.w.land = Math.min(1, this.w.land + THREE.MathUtils.clamp((s.landed - 2) / 7, 0.2, 0.8));
+      }
+      this.airTime = 0;
+    }
+    if (s.climbed) this.w.climb = 1;
+
+    cur = this.current();
+    // Airborne without a jump (walked off an edge, knocked off) or a fall that outlasts the jump arc.
+    if (!s.grounded && !s.hanging) {
+      this.airTime += dt;
+      if ((!cur || cur.kind === 'land' || cur.kind === 'emote' || cur.kind === 'slide') && this.airTime > 0.18 && s.vy < -2) this.push('fall', 'Falling_To_Roll', { manual: true, fadeIn: 0.25, start: 0 });
+      else if (cur?.kind === 'jump' && cur.manual && cur.jumpV0 && s.vy < -cur.jumpV0 * 1.25) this.push('fall', 'Falling_To_Roll', { manual: true, fadeIn: 0.3, start: 0 });
+    } else if (s.hanging && cur && (cur.kind === 'fall' || cur.kind === 'jump')) this.release(cur);
+
+    // Slides.
+    cur = this.current();
+    if (s.stance === 'slide') {
+      if (cur?.kind !== 'slide') this.push('slide', 'Sprint_To_Backslide', { manual: true, fadeIn: 0.1, fadeOut: 0.25, start: this.meta.Sprint_To_Backslide?.slideStart ?? 0 });
+    } else if (cur?.kind === 'slide') this.release(cur);
+
+    // Emotes end when the player moves, jumps or leaves the ground.
+    cur = this.current();
+    if (cur?.kind === 'emote' && (s.targetSpeed > 0.1 || !s.grounded)) this.stopEmote();
+
+    // ── Drive the active action ──────────────────────────────────────────────────────────
+    cur = this.current();
+    if (cur) {
+      cur.age += dt;
+      const m = cur.meta;
+      const a = cur.action;
+      if (cur.kind === 'jump' && cur.manual) {
+        const v0 = cur.jumpV0 ?? 5.8;
+        const phase = THREE.MathUtils.clamp((v0 - s.vy) / (2 * v0), 0, 0.97);
+        const t0 = m.takeoff ?? 0;
+        a.time = t0 + phase * ((m.land ?? m.duration) - t0);
+      } else if (cur.kind === 'jump') {
+        // Post-landing recovery from the jump clip: short, then back to locomotion.
+        if (cur.age > (s.speed > 1 ? 0.18 : 0.45)) this.release(cur);
+      } else if (cur.kind === 'fall') {
+        // Hold the airborne frames at the start of the roll clip, with a little flail.
+        a.time = Math.max(0, (m.impact ?? 0.06) - 0.02) * (0.5 + 0.5 * Math.sin(this.time * 5));
+        if (s.grounded) this.release(cur);
+      } else if (cur.kind === 'slide') {
+        const a0 = m.slideStart ?? 0;
+        const a1 = m.slideEnd ?? m.duration;
+        a.time = a0 + THREE.MathUtils.clamp(s.slideProgress, 0, 1) * (a1 - a0);
+      } else if (cur.kind === 'land') {
+        const end = m.recovered ?? m.duration;
+        const canCut = !s.stunned && s.targetSpeed > 0.1 && cur.age > 0.25;
+        if (a.time >= end - 0.05 || canCut || !s.grounded) this.release(cur);
+      } else if (cur.kind === 'emote') {
+        if (a.loop === THREE.LoopOnce && a.time >= a.getClip().duration - 0.02) this.stopEmote();
+      }
+    }
+
+    // Fade weights; drop finished overrides.
+    let overW = 0;
+    for (const o of this.overrides) {
+      const up = o.target > o.weight;
+      const rate = 1 / Math.max(0.01, up ? o.fadeIn : o.fadeOut);
+      o.weight = up ? Math.min(o.target, o.weight + rate * dt) : Math.max(o.target, o.weight - rate * dt);
+      overW += o.weight;
+    }
+    this.overrides = this.overrides.filter((o) => {
+      if (o.weight <= 0 && o.target === 0) {
+        o.action.setEffectiveWeight(0);
+        return false;
+      }
+      return true;
+    });
+    const scale = overW > 1 ? 1 / overW : 1;
+    for (const o of this.overrides) o.action.setEffectiveWeight(o.weight * scale);
+    const baseW = Math.max(0, 1 - Math.min(1, overW));
+
+    // ── Base layer: stance cross-fade + speed blends ─────────────────────────────────────
+    const st = s.stance === 'slide' ? 'crawl' : s.stance;
+    for (const key of ['stand', 'crouch', 'crawl'] as const) this.stanceW[key] += ((st === key ? 1 : 0) - this.stanceW[key]) * k(9);
+    const sw = this.stanceW.stand + this.stanceW.crouch + this.stanceW.crawl || 1;
+
+    const groundSpeed = s.grounded ? Math.max(s.speed, s.targetSpeed > 0 ? Math.min(s.targetSpeed, s.speed + 0.5) : 0) : this.locoSpeed;
+    this.locoSpeed += (groundSpeed - this.locoSpeed) * k(s.grounded ? 12 : 3);
+    const v = this.locoSpeed;
+    const nw = this.natural.Walking;
+    const nr = this.natural.Running;
     let wi = 0;
     let ww = 0;
     let wr = 0;
@@ -179,39 +366,45 @@ export class CharacterAnimator {
       ww = 1 - t;
       wr = t;
     } else wr = 1;
-    const { idle, walk, run } = this.actions;
-    idle?.setEffectiveWeight(wi);
-    walk?.setEffectiveWeight(ww);
-    run?.setEffectiveWeight(wr);
-    // Walk and run share a phase so the cross-fade doesn't scissor the legs.
+    const stand = (this.stanceW.stand / sw) * baseW;
+    const idle = this.actions.get('Idle');
+    const walk = this.actions.get('Walking');
+    const run = this.actions.get('Running');
+    idle?.setEffectiveWeight(wi * stand);
+    walk?.setEffectiveWeight(ww * stand);
+    run?.setEffectiveWeight(wr * stand);
     if (walk && run) {
+      // Walk and run share a phase so the cross-fade doesn't scissor the legs.
       const ratio = THREE.MathUtils.clamp(v / nw, 0.55, 1.9);
-      const rr = THREE.MathUtils.clamp(v / nr, 0.6, 1.6);
+      const rr = THREE.MathUtils.clamp(v / nr, 0.6, 1.7);
       const blend = wr / Math.max(1e-3, ww + wr);
       const phaseRate = THREE.MathUtils.lerp(ratio / walk.getClip().duration, rr / run.getClip().duration, blend);
       walk.timeScale = phaseRate * walk.getClip().duration;
       run.timeScale = phaseRate * run.getClip().duration;
-      if (ww + wr > 0 && Math.abs(walk.time / walk.getClip().duration - run.time / run.getClip().duration) > 0.02 && wr > 0 && ww > 0) {
-        run.time = (walk.time / walk.getClip().duration) * run.getClip().duration;
-      }
+      if (ww > 0 && wr > 0) run.time = (walk.time / walk.getClip().duration) * run.getClip().duration;
     }
+    for (const [name, key] of [
+      ['Crouched_Walking', 'crouch'],
+      ['Low_Crawl', 'crawl'],
+    ] as const) {
+      const a = this.actions.get(name);
+      if (!a) continue;
+      a.setEffectiveWeight((this.stanceW[key] / sw) * baseW);
+      // Hold the pose when still; otherwise play at the rate that matches the ground speed.
+      a.timeScale = v < 0.08 ? 0 : THREE.MathUtils.clamp(v / this.natural[name], 0.3, 2);
+    }
+
     this.mixer.update(dt);
 
-    // ── Overlay weights (smoothed transitions) ─────────────────────────────────────────
+    // ── Procedural layer ─────────────────────────────────────────────────────────────────
     const w = this.w;
-    const airborne = !s.grounded && !s.hanging;
-    w.air += ((airborne && s.vy > -3 ? 1 : 0) - w.air) * k(9);
-    w.fall += ((airborne && s.vy <= -3 ? 1 : 0) - w.fall) * k(5);
     w.hang += ((s.hanging ? 1 : 0) - w.hang) * k(6);
     const pullStrength = s.pull.length();
-    w.brace += ((s.grounded ? Math.min(1, pullStrength) : 0) - w.brace) * k(6);
-    w.stumble += ((s.stumbling ? 1 : 0) - w.stumble) * k(10);
-    w.lean += (THREE.MathUtils.clamp(s.turnRate * 0.08 * Math.min(1, v / 3), -0.25, 0.25) - w.lean) * k(6);
-    if (s.landed > 2) w.land = Math.min(1, w.land + THREE.MathUtils.clamp((s.landed - 2) / 7, 0.25, 1));
-    w.land *= Math.exp(-dt * 5.5);
-    if (s.climbed) w.climb = 1;
+    w.brace += ((s.grounded && s.stance === 'stand' && !this.current() ? Math.min(1, pullStrength) : 0) - w.brace) * k(6);
+    w.stumble += ((s.stumbling && s.stance === 'stand' ? 1 : 0) - w.stumble) * k(10);
+    w.lean += (THREE.MathUtils.clamp(s.turnRate * 0.08 * Math.min(1, v / 3), -0.25, 0.25) * (s.stance === 'stand' ? 1 : 0) - w.lean) * k(6);
+    w.land *= Math.exp(-dt * 6);
     w.climb *= Math.exp(-dt * 3);
-
     this.applyOverlay(s);
   }
 
@@ -231,45 +424,14 @@ export class CharacterAnimator {
     const w = this.w;
     this.root.updateMatrixWorld(true);
     const t = this.time;
-    if (B.hips && !this.hasHipsTrack) B.hips.position.y = this.hipsRest.y;
 
-    // Knee/hip bend from a crouch depth (approximate two-bone IK, legs ~0.45 + 0.45 m).
-    const crouch = 0.1 * w.brace + 0.22 * w.land + 0.12 * w.air + 0.05 * w.stumble;
-    if (crouch > 0.002 && B.hips) {
-      const phi = 2 * Math.acos(THREE.MathUtils.clamp(1 - crouch / 0.9, -1, 1));
-      const base = this.hasHipsTrack ? B.hips.position.y : this.hipsRest.y;
-      B.hips.position.y = base - crouch / this.hipsScale;
-      for (const [up, lo] of [
-        [B.lUpLeg, B.lLeg],
-        [B.rUpLeg, B.rLeg],
-      ] as const) {
-        this.rot(up, X, -phi / 2);
-        this.rot(lo, X, phi);
-      }
-      this.rot(B.spine, X, phi * 0.18);
-    }
-
-    // Airborne ascent: knees tucked, arms out for balance.
-    if (w.air > 0.01) {
-      this.rot(B.lUpLeg, X, -0.55 * w.air);
-      this.rot(B.rUpLeg, X, -0.25 * w.air);
-      this.rot(B.lLeg, X, 0.9 * w.air);
-      this.rot(B.rLeg, X, 0.5 * w.air);
-      this.rot(B.lArm, Z, 0.55 * w.air);
-      this.rot(B.rArm, Z, -0.55 * w.air);
-    }
-    // Falling: arms up and flailing, legs reaching.
-    if (w.fall > 0.01) {
-      const f = Math.sin(t * 9) * 0.25;
-      this.rot(B.lArm, Z, (1.5 + f) * w.fall);
-      this.rot(B.rArm, Z, -(1.5 - f) * w.fall);
-      this.rot(B.lFore, X, -0.6 * w.fall);
-      this.rot(B.rFore, X, -0.6 * w.fall);
-      this.rot(B.lUpLeg, X, (-0.35 + f * 0.6) * w.fall);
-      this.rot(B.rUpLeg, X, (0.15 - f * 0.6) * w.fall);
-      this.rot(B.lLeg, X, 0.5 * w.fall);
-      this.rot(B.rLeg, X, 0.3 * w.fall);
-      this.rot(B.spine, X, -0.15 * w.fall);
+    // Small landing compression (big landings use clips).
+    if (w.land > 0.01) {
+      this.rot(B.lUpLeg, X, -0.35 * w.land);
+      this.rot(B.rUpLeg, X, -0.35 * w.land);
+      this.rot(B.lLeg, X, 0.6 * w.land);
+      this.rot(B.rLeg, X, 0.6 * w.land);
+      this.rot(B.spine, X, 0.2 * w.land);
     }
     // Hanging from the chain: both arms up gripping it, legs hanging loose, slight sway.
     if (w.hang > 0.01) {
@@ -286,12 +448,16 @@ export class CharacterAnimator {
       this.rot(B.rLeg, X, 0.25 * w.hang);
       this.rot(B.spine, X, 0.12 * w.hang);
     }
-    // Bracing: lean away from the chain's pull, arms forward to hold it.
+    // Bracing: knees bent, lean away from the chain's pull, arms forward to hold it.
     if (w.brace > 0.01 && s.pull.lengthSq() > 1e-6) {
       const local = this.tmp.copy(s.pull).setY(0);
       if (local.lengthSq() > 1e-6) {
         local.normalize().applyQuaternion(this.root.quaternion.clone().invert());
         const axis = new THREE.Vector3().crossVectors(local, Y).normalize();
+        this.rot(B.lUpLeg, X, -0.3 * w.brace);
+        this.rot(B.rUpLeg, X, -0.3 * w.brace);
+        this.rot(B.lLeg, X, 0.5 * w.brace);
+        this.rot(B.rLeg, X, 0.5 * w.brace);
         this.rot(B.spine, axis, 0.28 * w.brace);
         this.rot(B.spine1, axis, 0.12 * w.brace);
         this.rot(B.lArm, X, -0.9 * w.brace);
@@ -316,21 +482,4 @@ export class CharacterAnimator {
     // Lean into turns.
     if (Math.abs(w.lean) > 0.005) this.rot(B.spine, Z, -w.lean);
   }
-}
-
-/** Remove horizontal root translation so the physics capsule, not the clip, moves the character. */
-function stripRootMotion(clip: THREE.AnimationClip): THREE.AnimationClip {
-  const c = clip.clone();
-  for (const track of c.tracks) {
-    if (/hips\.position$/i.test(track.name)) {
-      const v = track.values;
-      const x0 = v[0];
-      const z0 = v[2];
-      for (let i = 0; i < v.length; i += 3) {
-        v[i] = x0;
-        v[i + 2] = z0;
-      }
-    }
-  }
-  return c;
 }

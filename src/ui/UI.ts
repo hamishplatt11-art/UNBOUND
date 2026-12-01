@@ -63,6 +63,13 @@ export class UI {
   }
 
   // ── HUD ──────────────────────────────────────────────────────────────────────────────
+  /** Contextual move prompt (e.g. "Sprint, then C to slide"). */
+  prompt(text: string): void {
+    const el = $('#prompt');
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.toggle('on', !!text);
+  }
+
   setHud(altitude: number, best: number, time: number, checkpoint: string, tension: number, hint: string): void {
     $('#alt').textContent = `${altitude.toFixed(1)} m`;
     $('#best').textContent = `${best.toFixed(1)} m`;
@@ -101,6 +108,23 @@ export class UI {
       el.style.display = it.visible ? 'block' : 'none';
       el.style.transform = `translate(${it.x}px, ${it.y}px) translate(-50%, -100%)`;
     });
+  }
+
+  /** Radial emote menu. `selected` is the highlighted slot or -1. */
+  wheel(labels: string[] | null, selected = -1): void {
+    const el = $('#wheel');
+    if (!labels) {
+      el.classList.remove('on');
+      return;
+    }
+    if (el.childElementCount !== labels.length + 1) {
+      el.innerHTML = '<div class="wheel-hub">Emote</div>' + labels.map((l, i) => {
+        const a = (i / labels.length) * Math.PI * 2 - Math.PI / 2;
+        return `<div class="wheel-item" style="transform:translate(calc(-50% + ${Math.cos(a) * 120}px), calc(-50% + ${Math.sin(a) * 120}px))"><b>${i + 1}</b>${l}</div>`;
+      }).join('');
+    }
+    el.classList.add('on');
+    el.querySelectorAll('.wheel-item').forEach((n, i) => n.classList.toggle('sel', i === selected));
   }
 
   perf(text: string | null): void {
@@ -232,14 +256,19 @@ const TEMPLATE = /* html */ `
       <tr><td>Camera</td><td>Mouse</td><td>shared</td><td>Right stick</td></tr>
       <tr><td>Jump / climb a ledge</td><td>Space</td><td>Enter</td><td>A / ✕</td></tr>
       <tr><td>Sprint</td><td>Left Shift</td><td>Right Shift</td><td>RB / R2</td></tr>
-      <tr><td>Walk</td><td>Left Ctrl</td><td>Right Ctrl</td><td>light stick</td></tr>
+      <tr><td>Walk</td><td>Left Alt</td><td></td><td>light stick</td></tr>
+      <tr><td>Crouch / stand (slide when sprinting)</td><td>C</td><td>Right Ctrl</td><td>B / ○</td></tr>
+      <tr><td>Crawl / stand</td><td>Z</td><td>.</td><td>R3</td></tr>
+      <tr><td>Emote wheel</td><td>Hold G, aim with mouse, release</td><td>Numpad 1–4</td><td>Hold LB + right stick</td></tr>
+      <tr><td>Quick emote</td><td>1 – 4</td><td></td><td></td></tr>
       <tr><td>Switch character (solo)</td><td>Tab</td><td></td><td>Y / △</td></tr>
       <tr><td>Zoom</td><td>Mouse wheel</td><td></td><td></td></tr>
       <tr><td>Pause</td><td>Esc</td><td></td><td>Start</td></tr>
       <tr><td>Respawn at checkpoint</td><td>R</td><td></td><td>Back</td></tr>
       <tr><td>Performance / chain debug</td><td>F3 / F4</td><td></td><td></td></tr>
     </table>
-    <p class="fine">Hanging from the chain? Your partner walks away from the edge to haul you up. Press jump at the lip to climb over.</p>
+    <p class="fine">Hanging from the chain? Your partner walks away from the edge to haul you up. Press jump at the lip to climb over.<br>
+    Jumping from a standstill, a run or a sprint gives different jumps; a sprinting jump is a long leap. Drops over about 3 m end in a roll if you're moving, or a hard landing that stuns you if you're not.</p>
     <button class="back" data-screen="main">Back</button>
   </div>
 </section>
@@ -251,7 +280,8 @@ const TEMPLATE = /* html */ `
     <h3>Assets in this build</h3>
     <ul class="fine">
       <li>Rock, metal and concrete textures and the HDR environment: Poly Haven (CC0).</li>
-      <li>Placeholder character and its idle / walk / run animations: three.js example "Soldier" (Mixamo origin). To be replaced by the project's own Meshy-generated characters.</li>
+      <li>Character "Reyes": generated and rigged with Meshy for this project.</li>
+      <li>Animations: Mixamo clips supplied by the project owner, retargeted onto the Meshy rig.</li>
       <li>Sound: synthesised at runtime (placeholders).</li>
       <li>Engine: three.js (MIT), Rapier physics (Apache-2.0).</li>
     </ul>
@@ -271,6 +301,8 @@ const TEMPLATE = /* html */ `
   <div id="tension">Chain taut</div>
   <div id="hint"></div>
   <div id="toast"><div id="toast-title"></div><div id="toast-sub"></div></div>
+  <div id="prompt"></div>
+  <div id="wheel"></div>
 </div>
 <pre id="perf"></pre>
 `;

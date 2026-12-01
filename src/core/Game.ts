@@ -5,7 +5,7 @@ import { CHAIN, PHYSICS, WORLD } from './config';
 import { FixedStep } from './FixedStep';
 import { Interpolator } from './Interpolator';
 import { Simulation } from '../gameplay/Simulation';
-import type { MoveIntent } from '../characters/CharacterBody';
+import type { JumpKind, LandKind, MoveIntent } from '../characters/CharacterBody';
 import { CharacterVisual } from '../characters/CharacterVisual';
 import { ChainVisual } from '../chain/ChainVisual';
 import { ThirdPersonCamera } from '../camera/ThirdPersonCamera';
@@ -20,7 +20,7 @@ import { UI, type MenuAction } from '../ui/UI';
 import { loadSettings, saveSettings, PRESETS, type Settings } from '../settings/Settings';
 import type { Rapier } from '../physics/PhysicsWorld';
 import type { AnimInput } from '../animation/CharacterAnimator';
-import { retargetClips } from '../animation/Retarget';
+import { EMOTES, type ClipMeta } from '../animation/CharacterAnimator';
 
 type Mode = 'menu' | 'solo' | 'coop';
 
@@ -30,10 +30,8 @@ const PACKED = import.meta.env.VITE_PACKED === '1';
 const MODEL_EXT = PACKED ? 'json' : 'glb';
 /** Meshy-generated, Meshy-rigged character (the project's own asset). */
 const CHARACTER_URL = `${import.meta.env.BASE_URL}assets/characters/reyes.${MODEL_EXT}`;
-/** Animation source until the project's own clips exist: idle / walk / run are retargeted onto the character. */
-const ANIM_SOURCE_URL = `${import.meta.env.BASE_URL}assets/characters/placeholder_soldier.${MODEL_EXT}`;
-/** Yaw that turns the model to face +Z. */
-const CHARACTER_YAW = Math.PI;
+/** All animation clips, retargeted onto the Meshy rig offline by tools/retarget-anims.mjs. */
+const ANIMS_URL = `${import.meta.env.BASE_URL}assets/animations/reyes_anims.json`;
 const HDR_URL = `${import.meta.env.BASE_URL}assets/hdri/burnt_warehouse_1k.${PACKED ? 'jpg' : 'hdr'}`;
 
 interface PlayerView {
@@ -42,8 +40,11 @@ interface PlayerView {
   proxy: THREE.Object3D;
   stride: number;
   lastFacing: number;
-  pendingJump: boolean;
-  anim: { jumped: boolean; landed: number; climbed: boolean };
+  /** Button edges waiting for the next fixed step (so a press is never lost between steps). */
+  pending: { jump: boolean; crouch: boolean; crawl: boolean };
+  anim: { jumped: JumpKind | null; landed: number; landKind: LandKind; climbed: boolean };
+  /** Emote wheel: open state and the accumulated aim vector. */
+  wheel: { open: boolean; x: number; y: number; sel: number };
 }
 
 /**
@@ -82,6 +83,8 @@ export class Game {
   private last = performance.now();
   private frameTimes: number[] = [];
   private gltf!: GLTF;
+  private animMeta: Record<string, ClipMeta> = {};
+  private characterYaw = 0;
   private menuOrbit = 0;
   private readonly tmp = new THREE.Vector3();
 
@@ -127,10 +130,15 @@ export class Game {
         throw new Error(`Could not load a character model:\n${url}\n${(e as Error).message ?? e}`);
       });
     const envLoad: Promise<THREE.Texture | null> = (PACKED ? new THREE.TextureLoader(manager).loadAsync(HDR_URL).then((t) => ((t.colorSpace = THREE.SRGBColorSpace), t)) : new HDRLoader(manager).loadAsync(HDR_URL)).catch(() => null);
-    const [gltf, animSrc, hdr] = await Promise.all([loadModel(CHARACTER_URL), loadModel(ANIM_SOURCE_URL), envLoad]);
-    this.ui.loading(0.92, 'Retargeting animation…');
-    const clips = retargetClips(animSrc.scene, animSrc.animations.filter((c) => /idle|walk|run/i.test(c.name)), gltf.scene);
+    const animLoad = new THREE.FileLoader(manager).setResponseType('json').loadAsync(ANIMS_URL).catch((e) => {
+      throw new Error(`Could not load the animations:\n${ANIMS_URL}\n${(e as Error).message ?? e}`);
+    }) as unknown as Promise<{ clips: THREE.AnimationClipJSON[]; meta: Record<string, ClipMeta>; forward: number }>;
+    const [gltf, anims, hdr] = await Promise.all([loadModel(CHARACTER_URL), animLoad, envLoad]);
+    const clips = anims.clips.map((c) => THREE.AnimationClip.parse(c));
     this.gltf = { ...gltf, animations: clips };
+    this.animMeta = anims.meta;
+    // The clips face +Z when the source faced +Z; turn the model so gameplay forward (+Z) matches.
+    this.characterYaw = anims.forward > 0 ? 0 : Math.PI;
     if (hdr) {
       const pmrem = new THREE.PMREMGenerator(this.renderer.renderer);
       hdr.mapping = THREE.EquirectangularReflectionMapping;
@@ -187,10 +195,10 @@ export class Game {
     // Orange bounce from the lava lake under the route.
     for (const [x, z] of [
       [-4, 6],
-      [5, 18],
-      [-3, 32],
-      [6, 38],
-      [9, 52],
+      [5, 22],
+      [-3, 38],
+      [11, 58],
+      [14, 84],
     ]) {
       const l = new THREE.PointLight(0xff6a24, 260, 28, 2);
       l.position.set(x, WORLD.lavaHeight + 1.4, z);
@@ -203,8 +211,8 @@ export class Game {
     s.add(this.embers.points);
 
     const wallMat = this.mats.pbr('rock_face', { color: 0x6b605a, normalScale: 1.6, envMapIntensity: 0.3 });
-    const wall = new THREE.Mesh(caveWallGeometry(48, 90, 3), wallMat);
-    wall.position.set(4, 18, 26);
+    const wall = new THREE.Mesh(caveWallGeometry(64, 90, 3), wallMat);
+    wall.position.set(6, 18, 44);
     wall.receiveShadow = true;
     s.add(wall);
 
@@ -245,11 +253,11 @@ export class Game {
     this.sim.spawnTeam(cp.spawns.slice(0, n).map((v) => ({ x: v.x, y: v.y, z: v.z })));
     const tints: (number | null)[] = [null, 0xcdb89a, 0x9fb0a0, 0xb0a090];
     this.sim.players.forEach((p, i) => {
-      const visual = new CharacterVisual(this.gltf, this.mats, tints[i], CHARACTER_YAW);
+      const visual = new CharacterVisual(this.gltf, this.mats, tints[i], this.characterYaw, this.animMeta);
       this.scene.add(visual.root);
       const proxy = new THREE.Object3D();
       this.interp.add(p.body, proxy, { rotate: false });
-      this.views.push({ visual, proxy, stride: 0, lastFacing: 0, pendingJump: false, anim: { jumped: false, landed: 0, climbed: false } });
+      this.views.push({ visual, proxy, stride: 0, lastFacing: 0, pending: { jump: false, crouch: false, crawl: false }, anim: { jumped: null, landed: 0, landKind: 'soft', climbed: false }, wheel: { open: false, x: 0, y: 0, sel: -1 } });
     });
     const chainMat = this.mats.pbr('rusty_metal_02', { envMapIntensity: 1.3, color: 0x9b938b });
     for (const c of this.sim.chains) {
@@ -443,12 +451,17 @@ export class Game {
     if (this.paused) for (const c of controls) Object.assign(c, blank());
     if (this.input.wasPressed('KeyR') && !this.paused) this.respawn();
 
+    this.handleEmotes(controls);
     const camOwner = controls[this.mode === 'solo' ? this.active : 0];
-    if (!this.paused) this.cam.look(camOwner.lookX, camOwner.lookY, camOwner.zoom);
-    if (this.mode === 'coop' && controls[1]) this.cam.look(controls[1].lookX, controls[1].lookY, 0);
+    const ownerView = this.views[this.mode === 'solo' ? this.active : 0];
+    if (!this.paused && !ownerView.wheel.open) this.cam.look(camOwner.lookX, camOwner.lookY, camOwner.zoom);
+    if (this.mode === 'coop' && controls[1] && !this.views[1].wheel.open) this.cam.look(controls[1].lookX, controls[1].lookY, 0);
 
     controls.forEach((c, i) => {
-      if (c.jumpPressed) this.views[i].pendingJump = true;
+      const pd = this.views[i].pending;
+      pd.jump ||= c.jumpPressed;
+      pd.crouch ||= c.crouchPressed;
+      pd.crawl ||= c.crawlPressed;
     });
     const b = this.cam.basis();
     const intents: MoveIntent[] = controls.map((c) => ({
@@ -462,8 +475,11 @@ export class Game {
     if (!this.paused) {
       this.loop.advance(dt, () => {
         intents.forEach((it, i) => {
-          it.jump = this.views[i].pendingJump;
-          this.views[i].pendingJump = false;
+          const pd = this.views[i].pending;
+          it.jump = pd.jump;
+          it.crouch = pd.crouch;
+          it.crawl = pd.crawl;
+          pd.jump = pd.crouch = pd.crawl = false;
         });
         this.sim.step(intents);
         this.afterStep();
@@ -475,11 +491,66 @@ export class Game {
     this.interp.apply(this.loop.alpha);
     this.updateVisuals(dt);
 
-    const focus = this.views.map((v) => v.proxy.position.clone().setY(v.proxy.position.y - 0.9));
-    const order = this.mode === 'solo' ? [focus[this.active], ...focus.filter((_, i) => i !== this.active)] : focus;
+    // Camera looks at the player's chest height whatever their stance.
+    const focus = this.views.map((v, i) => {
+      const p = this.sim.players[i];
+      const f = v.proxy.position.clone();
+      f.y -= p.height() / 2;
+      return f;
+    });
+    const camFocus = focus.map((f, i) => {
+      const st = this.sim.players[i].stance;
+      return f.clone().setY(f.y - (st === 'stand' ? 0 : st === 'crouch' ? 0.35 : 0.7));
+    });
+    const order = this.mode === 'solo' ? [camFocus[this.active], ...camFocus.filter((_, i) => i !== this.active)] : camFocus;
     this.cam.update(dt, order, this.mode === 'coop');
     this.updateWorld(dt, focus[0]);
     this.updateHud(focus);
+  }
+
+  /**
+   * Emote wheel: hold G (or LB) and aim with the mouse / right stick, release to play.
+   * Number keys play an emote directly. Emotes need the player standing on the ground;
+   * moving or jumping cancels them.
+   */
+  private handleEmotes(controls: PlayerControls[]): void {
+    const labels = EMOTES.map((e) => e.label);
+    let shown = false;
+    controls.forEach((c, i) => {
+      const v = this.views[i];
+      const w = v.wheel;
+      const play = (k: number) => {
+        const p = this.sim.players[i];
+        if (k < 0 || k >= EMOTES.length || !p.grounded || p.stance !== 'stand' || p.stunT > 0) return;
+        v.visual.animator.playEmote(EMOTES[k].id);
+      };
+      if (c.emotePick) play(c.emotePick - 1);
+      if (c.emoteHeld) {
+        if (!w.open) {
+          w.open = true;
+          w.x = w.y = 0;
+          w.sel = -1;
+        }
+        w.x += c.lookX * 4;
+        w.y += c.lookY * 4;
+        const len = Math.hypot(w.x, w.y);
+        if (len > 1.2) {
+          w.x *= 1.2 / len;
+          w.y *= 1.2 / len;
+        }
+        if (len > 0.3) {
+          const n = EMOTES.length;
+          const a = Math.atan2(w.y, w.x) + Math.PI / 2;
+          w.sel = ((Math.round(a / ((Math.PI * 2) / n)) % n) + n) % n;
+        }
+        if (!shown) this.ui.wheel(labels, w.sel);
+        shown = true;
+      } else if (w.open) {
+        w.open = false;
+        play(w.sel);
+      }
+    });
+    if (!shown) this.ui.wheel(null);
   }
 
   /** Per fixed step: events, checkpoints, deaths, sounds. */
@@ -489,12 +560,15 @@ export class Game {
       const v = this.views[i];
       const f = p.feet();
       const pos = this.tmp.set(f.x, f.y, f.z);
-      if (p.events.jumped) v.anim.jumped = true;
+      if (p.events.jumped) v.anim.jumped = p.events.jumpKind;
       if (p.events.climbed) v.anim.climbed = true;
+      if (p.events.slid) this.audio.slide(pos);
       if (p.events.landed > 0) {
         v.anim.landed = Math.max(v.anim.landed, p.events.landed);
+        v.anim.landKind = p.events.landKind;
         if (p.events.landed > 2.5) this.audio.land(pos, p.events.landed);
-        if (p.events.landed > 9 && !this.settings.reduceShake) this.cam.addShake(0.12);
+        if (p.events.landKind === 'roll') this.audio.slide(pos, 0.5);
+        if (p.events.landed > 9 && !this.settings.reduceShake) this.cam.addShake(p.events.landKind === 'hard' ? 0.22 : 0.12);
       }
       // Footsteps from distance covered.
       if (p.grounded) {
@@ -579,7 +653,7 @@ export class Game {
     players.forEach((p, i) => {
       const v = this.views[i];
       const feet = v.proxy.position.clone();
-      feet.y -= 0.9;
+      feet.y -= p.height() / 2;
       const vel = p.body.linvel();
       let gx = vel.x;
       let gz = vel.z;
@@ -613,12 +687,16 @@ export class Game {
         hanging: p.state === 'hanging',
         stumbling: p.state === 'stumbling',
         pull,
+        stance: p.stance,
+        slideProgress: p.slideProgress,
+        stunned: p.stunT > 0,
         jumped: v.anim.jumped,
         landed: v.anim.landed,
+        landKind: v.anim.landKind,
         climbed: v.anim.climbed,
         turnRate: dt > 0 ? turn / dt : 0,
       };
-      v.anim.jumped = false;
+      v.anim.jumped = null;
       v.anim.landed = 0;
       v.anim.climbed = false;
       v.visual.update(dt, feet, input);
@@ -683,6 +761,10 @@ export class Game {
     const hanging = this.sim.players.some((p) => p.state === 'hanging');
     const hint = hanging ? 'Team-mate hanging: walk away from the edge to haul them up — jump at the lip to climb' : '';
     this.ui.setHud(alt, this.best, this.runTime, this.level.checkpoints[this.checkpoint].name, tension, hint);
+    // Context prompt for the player the camera follows.
+    const me = focus[this.mode === 'solo' ? this.active : 0];
+    const pr = this.level.prompts.find((q) => Math.hypot(q.at.x - me.x, q.at.z - me.z) < q.radius && Math.abs(q.at.y - me.y) < 1.5);
+    this.ui.prompt(pr?.text ?? '');
     // Name tags.
     const cam = this.cam.camera;
     cam.updateMatrixWorld();
@@ -732,10 +814,16 @@ export class Game {
       views: this.views,
       cam: this.cam,
       start: (m: 'solo' | 'coop') => this.startRun(m),
+      /** Jump to a checkpoint (testing). */
+      warp: (i: number) => {
+        this.checkpoint = i;
+        this.respawn(true);
+      },
+      emote: (player: number, k: number) => this.views[player].visual.animator.playEmote(EMOTES[k].id),
       state: () => ({
         mode: this.mode,
         checkpoint: this.checkpoint,
-        players: this.sim.players.map((p) => ({ feet: p.feet(), state: p.state, grounded: p.grounded })),
+        players: this.sim.players.map((p, i) => ({ feet: p.feet(), state: p.state, grounded: p.grounded, stance: p.stance, emote: this.views[i].visual.animator.emote })),
         chain: this.sim.chains.map((c) => ({ span: c.span(), err: c.maxJointError(), path: c.pathLength() })),
         drawCalls: this.renderer.info.render.calls,
       }),
@@ -744,5 +832,5 @@ export class Game {
 }
 
 function blank(): PlayerControls {
-  return { moveX: 0, moveY: 0, sprint: false, walk: false, jumpPressed: false, interactPressed: false, lookX: 0, lookY: 0, zoom: 0 };
+  return { moveX: 0, moveY: 0, sprint: false, walk: false, jumpPressed: false, interactPressed: false, crouchPressed: false, crawlPressed: false, emoteHeld: false, emotePick: 0, lookX: 0, lookY: 0, zoom: 0 };
 }

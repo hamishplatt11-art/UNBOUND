@@ -70,14 +70,33 @@ riveted waist restraints.
 
 ## Animation
 
-Base layer: idle / walk / run, cross-faded by ground speed; playback speed is set from each clip's
-measured stride (foot travel relative to the hips) so feet don't slide. Overlay layer (smoothed
-weights): airborne ascent, falling, landing compression (approximate two-bone leg IK), bracing
-against chain tension (lean away from the pull), hanging, stumbling, ledge climb, leaning into turns.
-Overlays rotate bones about model-space axes so they work on any humanoid rig.
+Pipeline: Mixamo FBX (`assets-src/animations`) → `tools/retarget-anims.mjs` → retargeted onto the
+Meshy rig with `Retarget.ts` (bone names, proportions, T/A-pose and spine numbering differ) →
+root motion removed (the capsule moves the character) → timing measured from the motion (take-off
+and landing from foot height, impact and recovery from landings, slide phase from hips height) →
+`public/assets/animations/reyes_anims.json`, loaded with `AnimationClip.parse`.
 
-`Retarget.ts` bakes clips from one humanoid skeleton onto another (different names, proportions,
-T-pose vs A-pose, facing). That is how the Meshy character currently plays the placeholder clips.
+`CharacterAnimator` layers:
+- **Base**, cross-faded by stance: idle/walk/run blended by speed; crouched walk; low crawl.
+  Playback rate comes from each clip's measured stride so feet don't slide; crouch/crawl hold when still.
+- **Action** (one at a time, faded): jumps and slides are *phase-driven* — clip time is set from
+  vertical velocity (take-off → apex → landing) or slide progress, so they match the physics for any
+  height. Landings start at the measured impact frame. Falls, rolls, hard landings, emotes.
+- **Procedural**: bracing against chain tension, hanging, stumbling, ledge climb, turn lean
+  (rotations about model-space axes, so any humanoid rig works).
+
+Which clip plays when:
+
+| Situation | Clip |
+|---|---|
+| Standing still / walking / running / sprinting | Idle / Walking / Running (sprint = faster Running) |
+| Crouched (C), moving or still | Crouched Walking |
+| Prone (Z), moving or still | Low Crawl |
+| Jump from a standstill / a run / a sprint | Jump / Running Jump / Jumping (long leap) |
+| Sprint + C | Sprint To Backslide |
+| Falling (walked off, or longer than a jump) | Falling To Roll (opening frames) |
+| Landing ≥ 9 m/s while moving / not moving | Falling To Roll / Hard Landing (stun) |
+| Emote wheel | Belly Dance, Macarena Dance, Front Flip, Hard Landing |
 
 ## Multiplayer plan (Phase 2)
 

@@ -3,7 +3,7 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { CHARACTER } from '../core/config';
 import type { MaterialLibrary } from '../rendering/Materials';
-import { CharacterAnimator, type AnimInput } from '../animation/CharacterAnimator';
+import { CharacterAnimator, type AnimInput, type ClipMeta } from '../animation/CharacterAnimator';
 
 /**
  * The rendered player: a skinned human model, its animation controller and the steel waist
@@ -15,7 +15,7 @@ export class CharacterVisual {
   readonly animator: CharacterAnimator;
   private readonly ring = new THREE.Object3D();
 
-  constructor(gltf: GLTF, mats: MaterialLibrary, tint: THREE.ColorRepresentation | null, modelYaw = 0) {
+  constructor(gltf: GLTF, mats: MaterialLibrary, tint: THREE.ColorRepresentation | null, modelYaw = 0, meta: Record<string, ClipMeta> = {}) {
     this.model = cloneSkinned(gltf.scene);
     // Some rigs are authored facing -Z; gameplay forward is +Z.
     this.model.rotation.y = modelYaw;
@@ -45,7 +45,7 @@ export class CharacterVisual {
       }
     });
 
-    this.animator = new CharacterAnimator(this.model, gltf.animations, this.root);
+    this.animator = new CharacterAnimator(this.model, gltf.animations, this.root, meta);
     this.buildRestraint(mats);
   }
 

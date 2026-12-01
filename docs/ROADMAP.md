@@ -21,8 +21,8 @@ Approval from the project owner is required before moving past each completed ph
 
 ## Phase 1 — Realistic vertical slice of The Abyss (next)
 
-- Real animation clips for jump take-off, ascent, descent, landing, heavy landing, hang, climb,
-  stumble, brace (Meshy animation library on our rig, or licensed mocap).
+- ~~Real animation clips for jumps, landings, falls~~ done in 0.2.0 (owner-supplied Mixamo set,
+  plus crouch, crawl, slide and emotes). Still needed: hang, climb, stumble, brace clips.
 - Foot IK on slopes and stairs.
 - Characters 2–4 from Meshy (needs credits).
 - Replace procedural platforms with scanned / generated rock and prison-industrial kit; volcanic

@@ -40,6 +40,26 @@ export const CHARACTER = {
   /** A sudden velocity change bigger than this (m/s) that the player did not ask for causes a stumble. */
   stumbleThreshold: 3.2,
   turnRate: 11,
+  /** Capsule heights per stance (metres). Low = crawling or sliding. */
+  crouchHeight: 1.2,
+  lowHeight: 0.7,
+  crouchSpeed: 1.6,
+  crawlSpeed: 0.85,
+  /** Sliding: needs at least this ground speed to start (i.e. sprinting), then decelerates. */
+  slideMinSpeed: 4.8,
+  slideSpeed: 7.0,
+  slideDecel: 3.2,
+  slideTime: 1.0,
+  slideSteer: 1.4,
+  /** Landings faster than this (m/s, ≈ a 2.7 m drop) are heavy: a roll if moving, otherwise a hard landing. */
+  heavyLanding: 9.0,
+  rollMinSpeed: 2.6,
+  rollTime: 0.7,
+  /** Seconds of no control after a hard landing. */
+  hardLandingStun: 0.9,
+  /** Ground speed thresholds that pick the jump style (animation only — the physics jump is the same). */
+  runJumpSpeed: 1.2,
+  leapJumpSpeed: 5.2,
 } as const;
 
 export const CHAIN = {

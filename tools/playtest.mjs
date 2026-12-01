@@ -95,6 +95,30 @@ try {
   results.final = await state();
   results.perf = await page.evaluate(() => document.querySelector('#perf').textContent);
 
+  // Emote wheel quick-pick, crouch and crawl keys.
+  await page.keyboard.press('Digit2');
+  await page.waitForTimeout(800);
+  results.emote = (await state()).players.map((p) => p.emote);
+  if (!results.emote.includes('Macarena_Dance')) errors.push('emote: key 2 did not start the Macarena');
+  await shot('07b_emote');
+  await page.keyboard.press('KeyW');
+  await page.keyboard.press('KeyC');
+  await page.waitForTimeout(700);
+  results.crouch = (await state()).players.map((p) => p.stance);
+  await page.keyboard.press('KeyZ');
+  await page.waitForTimeout(900);
+  results.crawl = (await state()).players.map((p) => p.stance);
+  await shot('07c_crawl');
+  await page.keyboard.press('KeyZ');
+  await page.waitForTimeout(600);
+  if (!results.crouch.includes('crouch')) errors.push('crouch: C did not crouch');
+  if (!results.crawl.includes('crawl')) errors.push('crawl: Z did not go prone');
+  // The Gallery: prompt shows at the slide gate.
+  await page.evaluate(() => window.unbound.debugApi().warp(4));
+  await page.waitForTimeout(1200);
+  results.galleryPrompt = await page.evaluate(() => document.querySelector('#prompt').textContent);
+  await shot('07d_gallery');
+
   // Local co-op: player 2 on the arrow keys moves independently of player 1.
   await page.keyboard.press('F3');
   await page.evaluate(() => window.unbound.debugApi().start('coop'));

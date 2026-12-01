@@ -25,8 +25,4 @@ done
 [ -s public/assets/hdri/burnt_warehouse_1k.hdr ] || \
   curl -fsSL "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/burnt_warehouse_1k.hdr" -o public/assets/hdri/burnt_warehouse_1k.hdr
 
-# Placeholder rigged character (three.js example asset, Mixamo origin). See docs/ASSETS.md.
-[ -s public/assets/characters/placeholder_soldier.glb ] || \
-  curl -fsSL "https://raw.githubusercontent.com/mrdoob/three.js/r177/examples/models/gltf/Soldier.glb" -o public/assets/characters/placeholder_soldier.glb
-
 echo "done"

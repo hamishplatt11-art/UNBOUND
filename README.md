@@ -23,6 +23,7 @@ npm run dev            # http://localhost:5173
 | `npm run preview` | Serve the production build |
 | `npm test` | Unit, physics-stability and server tests (Vitest, headless Rapier) |
 | `npm run e2e` | Headless-Chrome playtest of `dist/` with screenshots in `tools/out/` |
+| `node --experimental-strip-types tools/retarget-anims.mjs` | Re-bake `assets-src/animations/*.fbx` onto the character rig |
 | `npm run server` | Multiplayer lobby/relay server on `ws://localhost:8787` (lobby only in Phase 0) |
 
 ## Controls
@@ -33,7 +34,10 @@ npm run dev            # http://localhost:5173
 | Camera | Mouse (click to capture) | shared | Right stick |
 | Jump / climb a ledge | Space | Enter | A / ✕ |
 | Sprint | Left Shift | Right Shift | RB / R2 |
-| Walk | Left Ctrl | Right Ctrl | light stick |
+| Walk | Left Alt | | light stick |
+| Crouch / stand (slide when sprinting) | C | Right Ctrl | B / ○ |
+| Crawl / stand | Z | . | R3 |
+| Emote wheel | Hold G, aim with mouse, release · or 1–4 | Numpad 1–4 | Hold LB + right stick |
 | Switch character (solo) | Tab | | |
 | Respawn at checkpoint | R | | |
 | Pause | Esc | | |

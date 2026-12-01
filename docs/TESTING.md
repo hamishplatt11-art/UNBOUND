@@ -2,7 +2,7 @@
 
 ## Automated (run on 2026-12-01, all passing)
 
-`npm test` — 16 tests (Vitest, headless Rapier, no browser):
+`npm test` — 22 tests (Vitest, headless Rapier, no browser):
 
 | Test | What it proves |
 |---|---|
@@ -18,6 +18,12 @@
 | planted player hauls a team-mate back up | Walking away + ledge climb brings the partner over the lip |
 | hard fall | Partner dropped from 3.5 m: no NaN, span < 1.03 × length, speeds bounded |
 | wraps around a pillar | Segment path > straight span + 0.4 m; no segment inside the pillar |
+| crouch + ceiling | Capsule drops to 1.2 m, passes a 1.35 m slab, refuses to stand under it, stands up after |
+| standing can't pass | A 1.8 m player is stopped by a 1.35 m gap |
+| slide | Sprint + C slides under a 0.95 m gap crouching can't pass, then stands |
+| crawl | Z goes prone and passes a 0.85 m tunnel |
+| big landings | Running drop → roll; straight drop → hard landing with stun |
+| jump styles | Standing / running / sprinting jumps report stand / run / leap |
 | fixed step loop | Whole steps, alpha in [0,1), catch-up capped |
 | lobby server ×2 | Create/join by code, roster, relay, host hand-over, bad code rejected |
 
@@ -25,7 +31,10 @@
 - loads without console errors, menu renders over the live scene;
 - solo run: spawn on the shelf, walking, jumping, Tab switch, perf overlay;
 - local co-op: player 2 moves on the arrow keys while player 1 stays put;
-- team dropped into lava → respawned at the checkpoint on the next step.
+- team dropped into lava → respawned at the checkpoint on the next step;
+- key 2 starts the Macarena emote, C crouches, Z goes prone, the Gallery shows its slide prompt.
+Also checked by hand with screenshots in the browser: slide under the Gallery girder (ends in a crouch
+under the slab), landing roll after the 3.8 m drop, falling pose, dances, crouch and crawl poses.
 Screenshots: `tools/out/`.
 
 ## Needs a human with a real GPU

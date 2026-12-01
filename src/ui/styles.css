@@ -81,3 +81,13 @@ select { background: #15100d; color: var(--ink); border: 1px solid var(--line); 
 #fade.on { opacity: 1; }
 .tag { position: absolute; left: 0; top: 0; font: 600 11px var(--font); letter-spacing: 0.16em; text-transform: uppercase; color: var(--ink); text-shadow: 0 1px 4px #000; white-space: nowrap; opacity: 0.85; }
 #perf { position: fixed; left: 12px; bottom: 12px; margin: 0; padding: 8px 10px; background: rgba(0, 0, 0, 0.6); font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #cfe; display: none; }
+
+/* Context prompt + emote wheel */
+#prompt { position: absolute; left: 50%; top: 64%; transform: translateX(-50%); padding: 7px 14px; background: rgba(10, 7, 5, 0.55); border: 1px solid var(--line); font: 500 13px var(--font); letter-spacing: 0.08em; color: var(--ink); opacity: 0; transition: opacity 0.3s; white-space: nowrap; }
+#prompt.on { opacity: 1; }
+#wheel { position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0; transition: opacity 0.15s; pointer-events: none; }
+#wheel.on { opacity: 1; }
+.wheel-hub { position: absolute; transform: translate(-50%, -50%); width: 92px; height: 92px; border-radius: 50%; border: 1px solid var(--line); background: rgba(10, 7, 5, 0.6); display: grid; place-items: center; font: 600 11px var(--font); letter-spacing: 0.24em; text-transform: uppercase; color: var(--mut); }
+.wheel-item { position: absolute; left: 0; top: 0; min-width: 118px; padding: 12px 14px; text-align: center; background: rgba(10, 7, 5, 0.62); border: 1px solid var(--line); font: 500 16px var(--display); letter-spacing: 0.12em; text-transform: uppercase; transition: background 0.12s, border-color 0.12s; }
+.wheel-item b { display: block; font: 600 10px var(--font); color: var(--dim); margin-bottom: 2px; }
+.wheel-item.sel { background: rgba(232, 116, 58, 0.22); border-color: var(--ember); }

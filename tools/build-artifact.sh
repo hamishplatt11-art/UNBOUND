@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VITE_PACKED=1 npx vite build --outDir dist-artifact
-for m in reyes placeholder_soldier; do
+for m in reyes; do
   node tools/glb2json.mjs "dist-artifact/assets/characters/$m.glb" "dist-artifact/assets/characters/$m.json"
   rm "dist-artifact/assets/characters/$m.glb"
 done

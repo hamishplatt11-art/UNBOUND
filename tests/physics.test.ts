@@ -287,3 +287,98 @@ describe('fixed step loop', () => {
     expect(n).toBe(5);
   });
 });
+
+describe('stances, sliding and landings', () => {
+  /** Floor plus a low ceiling slab spanning z = 4..6 whose underside is at `clearance`. */
+  function gateSim(clearance: number): Simulation {
+    const sim = floorSim();
+    sim.pw.addStaticCuboid(5, 0.5, 1, { x: 0, y: clearance + 0.5, z: 5 });
+    return sim;
+  }
+
+  it('crouching lowers the capsule and refuses to stand under a low ceiling', () => {
+    const sim = gateSim(1.35);
+    sim.spawnTeam([{ x: 0, y: 0.02, z: 0 }]);
+    const p = sim.players[0];
+    sim.step([run(0, 0, { crouch: true })]);
+    expect(p.stance).toBe('crouch');
+    expect(p.height()).toBeCloseTo(1.2, 2);
+    stepFor(sim, 3, [run(0, 1)]); // walk crouched under the slab
+    expect(p.feet().z).toBeGreaterThan(4.2);
+    expect(p.feet().z).toBeLessThan(5.8);
+    sim.step([run(0, 0, { crouch: true })]); // ask to stand: refused, still under the slab
+    stepFor(sim, 0.2, [NO_INTENT]);
+    expect(p.stance).toBe('crouch');
+    stepFor(sim, 2, [run(0, 1)]); // walk out: stands up automatically
+    expect(p.feet().z).toBeGreaterThan(6.3);
+    expect(p.stance).toBe('stand');
+  });
+
+  it('a standing player cannot pass a 1.35 m gap', () => {
+    const sim = gateSim(1.35);
+    sim.spawnTeam([{ x: 0, y: 0.02, z: 0 }]);
+    stepFor(sim, 3, [run(0, 1)]);
+    expect(sim.players[0].feet().z).toBeLessThan(4);
+  });
+
+  it('sprint + crouch slides under a 0.95 m gap that crouching cannot pass', () => {
+    const sim = gateSim(0.95);
+    sim.spawnTeam([{ x: 0, y: 0.02, z: -6 }]);
+    const p = sim.players[0];
+    stepFor(sim, 1.4, [run(0, 1, { sprint: true })]);
+    sim.step([run(0, 1, { sprint: true, crouch: true })]);
+    expect(p.events.slid).toBe(true);
+    expect(p.stance).toBe('slide');
+    stepFor(sim, 1.3, [run(0, 1, { sprint: true })]);
+    expect(p.feet().z).toBeGreaterThan(5.5);
+    stepFor(sim, 1, [run(0, 1)]);
+    expect(p.stance).toBe('stand');
+  });
+
+  it('crawls through a 0.85 m tunnel', () => {
+    const sim = gateSim(0.85);
+    sim.spawnTeam([{ x: 0, y: 0.02, z: 2 }]);
+    const p = sim.players[0];
+    sim.step([run(0, 0, { crawl: true })]);
+    expect(p.stance).toBe('crawl');
+    stepFor(sim, 6, [run(0, 1)]);
+    expect(p.feet().z).toBeGreaterThan(6.4);
+    sim.step([run(0, 0, { crawl: true })]);
+    stepFor(sim, 0.3, [NO_INTENT]);
+    expect(p.stance).toBe('stand');
+  });
+
+  it('a big drop while running rolls; dropping straight down lands hard and stuns', () => {
+    const drop = (vx: number) => {
+      const sim = floorSim();
+      sim.spawnTeam([{ x: 0, y: 4.2, z: 0 }]);
+      sim.players[0].body.setLinvel({ x: vx, y: 0, z: 0 }, true);
+      for (let i = 0; i < 120; i++) {
+        sim.step([vx ? run(1, 0, { sprint: true }) : NO_INTENT]);
+        if (sim.players[0].events.landed > 0) return { kind: sim.players[0].events.landKind, v: sim.players[0].events.landed, stun: sim.players[0].stunT };
+      }
+      return null;
+    };
+    const roll = drop(5);
+    const hard = drop(0);
+    expect(roll?.kind).toBe('roll');
+    expect(hard?.kind).toBe('hard');
+    expect(hard!.stun).toBeGreaterThan(0.5);
+  });
+
+  it('picks the jump style from ground speed', () => {
+    const kinds: string[] = [];
+    for (const [sprint, mag] of [
+      [false, 0],
+      [false, 1],
+      [true, 1],
+    ] as const) {
+      const sim = floorSim();
+      sim.spawnTeam([{ x: 0, y: 0.02, z: -15 }]);
+      stepFor(sim, 1.2, [run(0, mag, { sprint })]);
+      sim.step([run(0, mag, { sprint, jump: true })]);
+      kinds.push(sim.players[0].events.jumpKind);
+    }
+    expect(kinds).toEqual(['stand', 'run', 'leap']);
+  });
+});

@@ -202,6 +202,26 @@ export class AudioSystem {
     }
   }
 
+  /** Scrape of a body sliding over grit (slides, rolls). */
+  slide(pos: THREE.Vector3, amount = 1): void {
+    if (!this.started) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const src = this.noiseSrc();
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 0.9;
+    f.frequency.setValueAtTime(1400, t);
+    f.frequency.exponentialRampToValueAtTime(380, t + 0.8);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.32 * amount, t + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.85);
+    src.connect(f).connect(g).connect(this.panner(pos)).connect(this.busses.effects);
+    src.start(t);
+    src.stop(t + 0.9);
+  }
+
   /** Short groan of steel under load when the chain snaps taut. */
   chainTension(pos: THREE.Vector3, amount: number): void {
     if (!this.started) return;

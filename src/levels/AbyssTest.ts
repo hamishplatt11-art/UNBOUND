@@ -16,8 +16,16 @@ export interface Checkpoint {
   radius: number;
 }
 
+export interface Prompt {
+  at: THREE.Vector3;
+  radius: number;
+  text: string;
+}
+
 export interface Level {
   root: THREE.Group;
+  /** Context hints shown when a player stands near them. */
+  prompts: Prompt[];
   movers: Simulated[];
   checkpoints: Checkpoint[];
   /** Hanging decorative chains (visual only). */
@@ -46,9 +54,9 @@ export function buildAbyssTest(pw: PhysicsWorld, mats: MaterialLibrary, interp: 
   const concrete = mats.pbr('chipped_concrete', { envMapIntensity: 0.5, color: 0x8c8580 });
 
   let seed = 11;
-  const rock = (x: number, top: number, z: number, w: number, d: number, h = 7, opts: { taper?: number; mat?: THREE.Material } = {}) => {
+  const rock = (x: number, top: number, z: number, w: number, d: number, h = 7, opts: { taper?: number; mat?: THREE.Material; rough?: number } = {}) => {
     const off = new THREE.Vector3(x, top, z);
-    const geo = rockPlatformGeometry({ w, d, h, seed: seed++, taper: opts.taper }, off);
+    const geo = rockPlatformGeometry({ w, d, h, seed: seed++, taper: opts.taper, rough: opts.rough }, off);
     const mesh = new THREE.Mesh(geo, opts.mat ?? rockMat);
     mesh.position.copy(off);
     mesh.castShadow = true;
@@ -152,6 +160,75 @@ export function buildAbyssTest(pw: PhysicsWorld, mats: MaterialLibrary, interp: 
   // Climb: the summit shelf sits 1.6 m above — jump, then press jump again at the lip.
   rock(13.2, 5.6, 51.9, 7, 6.8, 11);
 
+  // ── The Gallery: a collapsed mine gallery that teaches slide, crouch, crawl, leap and big landings ──
+  //   corridor floor y 5.6, x 10.6–15.8 between rock walls
+  //   z 58.2–58.8  fallen girder, 0.95 m clearance  → only a slide (or a crawl) gets under
+  //   z 61–65.5    collapsed slab, 1.35 m clearance → crouch
+  //   z 67.5–72    rubble tunnel, 0.85 m clearance  → crawl
+  //   z 74.8 → 79  4.2 m gap, 1 m down              → sprint for a long leap
+  //   z 84.8       3.8 m drop to the gallery floor  → keep running to roll, or land hard
+  const prompts: Prompt[] = [];
+  const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  {
+    rock(13.2, 5.6, 65, 6.4, 19.6, 11, { taper: 0.25 });
+    rock(10.15, 9.0, 65.4, 0.9, 18.2, 3.8, { taper: 0, rough: 0.2 });
+    rock(16.25, 9.0, 65.4, 0.9, 18.2, 3.8, { taper: 0, rough: 0.2 });
+    const span = 5.3; // x 10.55 – 15.85
+    // Solid "overburden" block from a clearance height up to the wall tops, with a visual face.
+    const block = (z0: number, z1: number, clearance: number, mat: THREE.Material) => {
+      const bottom = 5.6 + clearance;
+      const top = 9.0;
+      const g = new THREE.BoxGeometry(span, top - bottom, z1 - z0, 6, 4, 4);
+      applyBoxUVs(g, 0.5, new THREE.Vector3(13.2, bottom, z0));
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(13.2, (top + bottom) / 2, (z0 + z1) / 2);
+      m.castShadow = m.receiveShadow = true;
+      root.add(m);
+      pw.addStaticCuboid(span / 2, (top - bottom) / 2, (z1 - z0) / 2, { x: 13.2, y: (top + bottom) / 2, z: (z0 + z1) / 2 }, undefined, 0.6);
+      return bottom;
+    };
+    // Fallen girder with rubble above it.
+    const gb = block(58.2, 58.8, 0.95 + 0.42, concrete);
+    const girder = iBeam(0.36, 0.42, span + 0.6, rust);
+    girder.rotation.y = Math.PI / 2;
+    girder.position.set(13.2, gb, 58.5);
+    root.add(girder);
+    pw.addStaticCuboid(span / 2, 0.21, 0.18, { x: 13.2, y: gb - 0.21, z: 58.5 });
+    // Collapsed slab (crouch).
+    block(61, 65.5, 1.35, concrete);
+    for (const z of [61.2, 65.3]) {
+      const b = iBeam(0.24, 0.3, span, rust);
+      b.rotation.y = Math.PI / 2;
+      b.position.set(13.2, 5.6 + 1.35, z);
+      root.add(b);
+    }
+    // Rubble tunnel (crawl).
+    block(67.5, 72, 0.85, rockMat);
+    // Work lamps so the passage reads in the dark.
+    for (const z of [59.8, 66.4, 73.2]) {
+      const lamp = new THREE.PointLight(0xffb06a, 22, 10, 2);
+      lamp.position.set(14.9, 8.2, z);
+      root.add(lamp);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2.6, 1.4) }));
+      bulb.position.copy(lamp.position);
+      root.add(bulb);
+      const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.16, 8, 1, true), rust);
+      cage.position.copy(lamp.position);
+      root.add(cage);
+    }
+    // Far side of the leap, then the drop to the gallery floor.
+    rock(13.2, 4.6, 81.9, 6.4, 5.8, 9, { taper: 0.4 });
+    rock(13.4, 0.8, 89.5, 11, 13, 8);
+    prompts.push(
+      { at: v3(13.2, 5.6, 56.6), radius: 1.9, text: 'Too low to walk under — sprint (Shift) and press C to slide' },
+      { at: v3(13.2, 5.6, 60.2), radius: 1.3, text: 'Press C to crouch under the slab' },
+      { at: v3(13.2, 5.6, 66.6), radius: 1.3, text: 'Press Z to crawl through the rubble' },
+      { at: v3(13.2, 5.6, 73.9), radius: 1.6, text: 'Wide gap — sprint and jump for a long leap' },
+      { at: v3(13.2, 4.6, 83.8), radius: 1.6, text: 'Long drop — keep running to roll out of it, or you land hard' },
+    );
+  }
+  prompts.push({ at: v3(0, 0, -1), radius: 2.6, text: 'Hold G for the emote wheel · C crouch · Z crawl' });
+
   // Old steel gantry posts sticking out of the rock (set dressing that reads as a prison).
   for (const [x, z, h] of [
     [-4.2, -3.6, 4.2],
@@ -172,6 +249,9 @@ export function buildAbyssTest(pw: PhysicsWorld, mats: MaterialLibrary, interp: 
     { name: 'Sweeper Shelf', at: v(1.1, 1.0, 25.4), radius: 2.2, spawns: [v(0.4, 1.02, 24.7), v(1.8, 1.02, 24.7), v(-0.6, 1.02, 24.6), v(2.8, 1.02, 24.6)] },
     { name: 'Stair Shelf', at: v(1.5, 1.0, 45), radius: 3.5, spawns: [v(0.4, 1.02, 44.2), v(0.4, 1.02, 45.8), v(-1, 1.02, 44.2), v(-1, 1.02, 45.8)] },
     { name: 'Summit Shelf', at: v(13.2, 5.6, 51.9), radius: 3.2, spawns: [v(12.4, 5.62, 51.2), v(14, 5.62, 51.2), v(12.4, 5.62, 52.8), v(14, 5.62, 52.8)] },
+    { name: 'The Gallery', at: v(13.2, 5.6, 56.6), radius: 1.6, spawns: [v(12.4, 5.62, 55.6), v(14, 5.62, 55.6), v(12.4, 5.62, 54.6), v(14, 5.62, 54.6)] },
+    { name: 'The Leap', at: v(13.2, 4.6, 81.5), radius: 2.2, spawns: [v(12.4, 4.62, 81.2), v(14, 4.62, 81.2), v(12.4, 4.62, 80.2), v(14, 4.62, 80.2)] },
+    { name: 'Gallery Floor', at: v(13.4, 0.8, 90), radius: 3.2, spawns: [v(12.6, 0.82, 90), v(14.2, 0.82, 90), v(12.6, 0.82, 91.5), v(14.2, 0.82, 91.5)] },
   ];
 
   const decorChains = [
@@ -180,9 +260,11 @@ export function buildAbyssTest(pw: PhysicsWorld, mats: MaterialLibrary, interp: 
     { top: v(-4.8, 18, 37), length: 15 },
     { top: v(8.5, 19, 33.5), length: 9 },
     { top: v(18.5, 20, 48), length: 12 },
+    { top: v(7.5, 19, 78), length: 14 },
+    { top: v(19.5, 18, 88), length: 10 },
   ];
 
-  return { root, movers, checkpoints, decorChains };
+  return { root, movers, checkpoints, decorChains, prompts };
 }
 
 /** Rusted steel I-beam along local +Z, top flange at y = 0. */

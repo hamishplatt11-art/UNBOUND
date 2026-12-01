@@ -6,7 +6,7 @@ const DIST='/home/claude/UNBOUND/dist';
 const T={'.html':'text/html','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg','.glb':'model/gltf-binary'};
 const server=createServer(async(q,r)=>{const u=decodeURIComponent(q.url.split('?')[0]);const f=join(DIST,u==='/'?'index.html':u);try{const d=await readFile(f);r.writeHead(200,{'content-type':T[extname(f)]??'application/octet-stream'});r.end(d)}catch{r.writeHead(404);r.end()}}).listen(0);
 const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-const p=await b.newPage({viewport:{width:1280,height:720}});
+const p=await b.newPage({viewport:{width:Number(process.env.VW||1280),height:Number(process.env.VH||720)}});await p.addInitScript(()=>{try{localStorage.setItem('unbound.settings.v1',JSON.stringify({quality:'low',renderScale:0.6}))}catch{}});
 p.on('pageerror',e=>console.log('ERR',e.message));
 await p.goto(`http://localhost:${server.address().port}/`);
 await p.waitForFunction(()=>document.querySelector('#loading')?.classList.contains('done'),null,{timeout:120000});

@@ -5,7 +5,9 @@ Honest list of what is placeholder, approximate or untested.
 ## Not done yet
 - **Online multiplayer is not playable.** The lobby server works and is tested; the game does not use it yet (Phase 2). Host/Join are greyed out in the menu.
 - **Only one real character model** (Reyes, Meshy). Player 2 is the same model with a colour tint.
-- **Animation clips are placeholders**: idle/walk/run come from the three.js "Soldier" sample (Mixamo origin), retargeted onto Reyes. Jump, fall, hang, brace, landing, stumble and climb are procedural pose layers on top, not authored clips. There is no separate jump-anticipation crouch: the jump fires on the button press for responsiveness.
+- **Animations:** 14 Mixamo clips supplied by the owner are retargeted onto Reyes. Hanging, bracing, stumbling and the ledge climb are still procedural pose layers (no clips for them yet). Jumps fire on the button press for responsiveness, so the clips start at their take-off frame rather than playing the wind-up crouch.
+- Falling uses the first frames of the roll clip held with a slight sway; a dedicated falling loop would look better.
+- In tight spaces (the slide gate, the crawl tunnel) the camera pulls in close behind the player and can sit right under the ceiling.
 - **No foot IK** on slopes/stairs yet; feet can float or clip by a few centimetres on the staircase (its collider is a ramp).
 - **Sound is synthesised** placeholder audio; no music yet.
 - Level geometry is procedural rock + steel. It reads as rock, but it is not scanned-asset quality.
