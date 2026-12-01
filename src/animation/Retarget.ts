@@ -44,14 +44,37 @@ const CHAINS: [string, string][] = [
   ['rightfoot', 'righttoebase'],
 ];
 
+/**
+ * Spine bones in hierarchy order from the hips up. Naming can't be trusted: Mixamo counts up
+ * (Spine → Spine1 → Spine2) but Meshy counts down (Spine02 → Spine01 → Spine).
+ */
+export function spineChain(root: THREE.Object3D): THREE.Object3D[] {
+  let hips: THREE.Object3D | undefined;
+  root.traverse((o) => {
+    if (!hips && /hips$/i.test(o.name)) hips = o;
+  });
+  const out: THREE.Object3D[] = [];
+  let cur = hips;
+  while (cur) {
+    const next: THREE.Object3D | undefined = cur.children.find((c) => /spine/i.test(c.name));
+    if (!next) break;
+    out.push(next);
+    cur = next;
+  }
+  return out;
+}
+
 function boneMap(root: THREE.Object3D): Map<string, THREE.Object3D> {
   const m = new Map<string, THREE.Object3D>();
   root.traverse((o) => {
-    if ((o as THREE.Bone).isBone || /hips/i.test(o.name)) {
+    if (((o as THREE.Bone).isBone || /hips/i.test(o.name)) && !/spine/i.test(o.name)) {
       const k = canonical(o.name);
       if (!m.has(k)) m.set(k, o);
     }
   });
+  spineChain(root)
+    .slice(0, 3)
+    .forEach((b, i) => m.set(i === 0 ? 'spine' : `spine${i}`, b));
   return m;
 }
 

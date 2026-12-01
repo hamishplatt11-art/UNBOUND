@@ -685,12 +685,13 @@ export class Game {
     this.ui.setHud(alt, this.best, this.runTime, this.level.checkpoints[this.checkpoint].name, tension, hint);
     // Name tags.
     const cam = this.cam.camera;
+    cam.updateMatrixWorld();
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.ui.setLabels(
       this.views.map((v, i) => {
         const p = v.proxy.position.clone();
-        p.y += 1.08;
+        p.y += 0.88;
         const d = p.distanceTo(cam.position);
         p.project(cam);
         const label = `${this.mode === 'solo' && i === this.active ? '▸ ' : ''}${NAMES[i]}`;

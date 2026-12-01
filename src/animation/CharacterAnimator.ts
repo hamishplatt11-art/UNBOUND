@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { spineChain } from './Retarget';
 
 /** What the animation system needs to know each frame. Comes from the physics body, never the reverse. */
 export interface AnimInput {
@@ -79,11 +80,16 @@ export class CharacterAnimator {
   constructor(model: THREE.Object3D, clips: THREE.AnimationClip[], root: THREE.Object3D) {
     this.root = root;
     model.traverse((o) => {
-      if (!(o as THREE.Bone).isBone) return;
+      if (!(o as THREE.Bone).isBone || /spine/i.test(o.name)) return;
       for (const [k, re] of Object.entries(BONE_PATTERNS) as [BoneKey, RegExp][]) {
         if (!this.bones[k] && re.test(o.name)) this.bones[k] = o as THREE.Bone;
       }
     });
+    // Spine by hierarchy, not by name (rigs number their spine bones in opposite directions).
+    const spine = spineChain(model) as THREE.Bone[];
+    this.bones.spine = spine[0];
+    this.bones.spine1 = spine[1];
+    this.bones.spine2 = spine[2];
     this.mixer = new THREE.AnimationMixer(model);
     const find = (re: RegExp) => clips.find((c) => re.test(c.name));
     const map = { idle: find(/idle/i), walk: find(/walk/i), run: find(/run/i) };
