@@ -2,7 +2,23 @@ import type { Settings, QualityPreset } from '../settings/Settings';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document): T => root.querySelector(sel) as T;
 
-export type MenuAction = 'solo' | 'coop' | 'resume' | 'restart' | 'quit';
+export type MenuAction = 'solo' | 'coop' | 'online' | 'resume' | 'restart' | 'quit' | 'next' | 'replay';
+
+export interface LevelCard {
+  id: string;
+  name: string;
+  blurb: string;
+  best: number | null;
+}
+
+export interface LobbyView {
+  code: string;
+  level: string;
+  players: { seat: number; name: string; ready: boolean; connected: boolean }[];
+  mySeat: number;
+  host: boolean;
+  canStart: boolean;
+}
 
 /**
  * All DOM UI: loading card, main menu, pause menu, settings, controls, credits, HUD,
@@ -13,6 +29,18 @@ export class UI {
   onAction: (a: MenuAction) => void = () => undefined;
   onSettings: (s: Settings) => void = () => undefined;
   onHover: () => void = () => undefined;
+  /** Level select → play (solo with two characters, or local co-op with 2–4 players). */
+  onPlay: (mode: 'solo' | 'coop', level: string, players: number) => void = () => undefined;
+  onHost: (name: string, level: string) => void = () => undefined;
+  onJoin: (name: string, code: string) => void = () => undefined;
+  onReady: (ready: boolean) => void = () => undefined;
+  onLobbyLevel: (level: string) => void = () => undefined;
+  onLobbyStart: () => void = () => undefined;
+  onLobbyLeave: () => void = () => undefined;
+  private levelMode: 'solo' | 'coop' = 'solo';
+  private levelPick = '';
+  private localPlayers = 2;
+  private ready = false;
   private settings!: Settings;
   private toastTimer = 0;
   private readonly labels: HTMLElement[] = [];
@@ -29,15 +57,160 @@ export class UI {
     root.querySelectorAll<HTMLElement>('[data-screen]').forEach((b) => b.addEventListener('click', () => this.show(b.dataset.screen!)));
     root.querySelectorAll<HTMLElement>('button').forEach((b) => b.addEventListener('mouseenter', () => !b.hasAttribute('disabled') && this.onHover()));
     this.bindSettings();
+    this.bindOnline();
+  }
+
+  // ── Level select ─────────────────────────────────────────────────────────────────────
+  showLevels(mode: 'solo' | 'coop', levels: LevelCard[], current: string): void {
+    this.levelMode = mode;
+    this.levelPick = levels.some((l) => l.id === current) ? current : levels[0].id;
+    $('#levels-title').textContent = mode === 'solo' ? 'Play' : 'Local co-op';
+    $('#levels-players').style.display = mode === 'coop' ? 'flex' : 'none';
+    const list = $('#level-list');
+    list.innerHTML = levels
+      .map(
+        (l, i) =>
+          `<button class="level-card" data-level="${l.id}"><span class="lv-n">${String(i + 1).padStart(2, '0')}</span><span class="lv-name">${l.name}</span><span class="lv-blurb">${l.blurb}</span><span class="lv-best">${l.best ? 'Best ' + formatTime(l.best) : 'Not finished yet'}</span></button>`,
+      )
+      .join('');
+    const pick = (id: string) => {
+      this.levelPick = id;
+      list.querySelectorAll<HTMLElement>('.level-card').forEach((b) => b.classList.toggle('sel', b.dataset.level === id));
+    };
+    list.querySelectorAll<HTMLElement>('.level-card').forEach((b) => {
+      b.addEventListener('click', () => pick(b.dataset.level!));
+      b.addEventListener('dblclick', () => this.onPlay(this.levelMode, b.dataset.level!, this.localPlayers));
+      b.addEventListener('mouseenter', () => this.onHover());
+    });
+    pick(this.levelPick);
+    this.show('levels');
+  }
+
+  // ── Online ───────────────────────────────────────────────────────────────────────────
+  private bindOnline(): void {
+    const name = $<HTMLInputElement>('#net-name');
+    const code = $<HTMLInputElement>('#net-code');
+    try {
+      name.value = localStorage.getItem('unbound.name') ?? '';
+    } catch {
+      /* storage blocked */
+    }
+    const join = new URLSearchParams(location.search).get('join');
+    if (join) code.value = join.toUpperCase();
+    const saveName = () => {
+      try {
+        localStorage.setItem('unbound.name', name.value.trim());
+      } catch {
+        /* storage blocked */
+      }
+      return name.value.trim() || 'Climber';
+    };
+    $('#net-host').addEventListener('click', () => this.onHost(saveName(), this.levelPick || 'abyss'));
+    const doJoin = () => {
+      if (code.value.trim().length < 5) return this.netStatus('Enter the 5-letter room code from the host.', true);
+      this.onJoin(saveName(), code.value.trim().toUpperCase());
+    };
+    $('#net-join').addEventListener('click', doJoin);
+    code.addEventListener('keydown', (e) => e.key === 'Enter' && doJoin());
+    code.addEventListener('input', () => (code.value = code.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5)));
+    $('#levels-start').addEventListener('click', () => this.onPlay(this.levelMode, this.levelPick, this.localPlayers));
+    this.root.querySelectorAll<HTMLElement>('[data-players]').forEach((b) =>
+      b.addEventListener('click', () => {
+        this.localPlayers = Number(b.dataset.players);
+        this.root.querySelectorAll<HTMLElement>('[data-players]').forEach((o) => o.classList.toggle('sel', o === b));
+      }),
+    );
+    $('#lobby-ready').addEventListener('click', () => {
+      this.ready = !this.ready;
+      $('#lobby-ready').textContent = this.ready ? 'Not ready' : 'Ready';
+      this.onReady(this.ready);
+    });
+    $('#lobby-start').addEventListener('click', () => !$('#lobby-start').hasAttribute('disabled') && this.onLobbyStart());
+    $('#lobby-leave').addEventListener('click', () => this.onLobbyLeave());
+    $<HTMLSelectElement>('#lobby-level').addEventListener('change', (e) => this.onLobbyLevel((e.target as HTMLSelectElement).value));
+    $('#lobby-copy').addEventListener('click', () => {
+      const url = `${location.origin}${location.pathname}?join=${$('#lobby-code').textContent}`;
+      void navigator.clipboard?.writeText(url).then(
+        () => this.netStatus('Invite link copied.', false, '#lobby-status'),
+        () => this.netStatus(url, false, '#lobby-status'),
+      );
+    });
+  }
+
+  showOnline(): void {
+    this.netStatus('');
+    this.show('online');
+  }
+
+  netStatus(text: string, error = false, sel = '#net-status'): void {
+    const el = $(sel);
+    el.textContent = text;
+    el.classList.toggle('error', error);
+  }
+
+  netBusy(busy: boolean): void {
+    for (const id of ['#net-host', '#net-join']) $(id).toggleAttribute('disabled', busy);
+  }
+
+  /** Fill the level dropdown once. */
+  lobbyLevels(levels: { id: string; name: string }[]): void {
+    $('#lobby-level').innerHTML = levels.map((l) => `<option value="${l.id}">${l.name}</option>`).join('');
+  }
+
+  lobby(v: LobbyView): void {
+    $('#lobby-code').textContent = v.code;
+    $<HTMLSelectElement>('#lobby-level').value = v.level;
+    $<HTMLSelectElement>('#lobby-level').disabled = !v.host;
+    $('#lobby-list').innerHTML = [0, 1, 2, 3]
+      .map((seat) => {
+        const p = v.players.find((q) => q.seat === seat && q.connected);
+        if (!p) return `<li class="empty"><span>Open</span><i>waiting for a player</i></li>`;
+        const me = p.seat === v.mySeat ? ' (you)' : '';
+        const state = p.seat === 0 ? 'Host' : p.ready ? 'Ready' : 'Not ready';
+        return `<li class="${p.ready || p.seat === 0 ? 'ok' : ''}"><span>${escapeHtml(p.name)}${me}</span><i>${state}</i></li>`;
+      })
+      .join('');
+    $('#lobby-start').style.display = v.host ? '' : 'none';
+    $('#lobby-start').toggleAttribute('disabled', !v.canStart);
+    $('#lobby-ready').style.display = v.host ? 'none' : '';
+    if (v.host) this.netStatus(v.canStart ? '' : 'Waiting for everyone to press Ready…', false, '#lobby-status');
+    else this.netStatus('The host starts the game when everyone is ready.', false, '#lobby-status');
+  }
+
+  showLobby(): void {
+    this.ready = false;
+    $('#lobby-ready').textContent = 'Ready';
+    this.show('lobby');
+  }
+
+  // ── Victory ──────────────────────────────────────────────────────────────────────────
+  victory(info: { level: string; time: number; best: number; record: boolean; next: string | null; canAdvance: boolean }): void {
+    $('#vic-level').textContent = info.level;
+    $('#vic-time').textContent = formatTime(info.time);
+    $('#vic-best').textContent = info.record ? 'New best time' : `Best ${formatTime(info.best)}`;
+    $('#vic-next').style.display = info.canAdvance && info.next ? '' : 'none';
+    $('#vic-next').textContent = info.next ? `Next: ${info.next}` : '';
+    $('#vic-replay').style.display = info.canAdvance ? '' : 'none';
+    $('#vic-wait').style.display = info.canAdvance ? 'none' : '';
+    $('#vic-final').style.display = info.next ? 'none' : '';
+    this.show('victory');
   }
 
   // ── Loading ──────────────────────────────────────────────────────────────────────────
   loading(progress: number, msg: string): void {
-    $('#load-bar i').style.width = `${Math.round(progress * 100)}%`;
+    // Later level loads happen behind a fade; the loading card is gone by then.
+    const bar = $('#load-bar i');
+    if (!bar) return;
+    bar.style.width = `${Math.round(progress * 100)}%`;
     $('#load-msg').textContent = msg;
   }
 
   loadError(msg: string): void {
+    if (!$('#loading')) {
+      this.toast('Error', msg.split('\n')[0]);
+      console.error(msg);
+      return;
+    }
     $('#loading').classList.add('error');
     $('#load-msg').textContent = msg;
   }
@@ -105,6 +278,8 @@ export class UI {
       host.appendChild(el);
       this.labels.push(el);
     }
+    // Hide tags left over from a bigger team.
+    for (let i = items.length; i < this.labels.length; i++) this.labels[i].style.display = 'none';
     items.forEach((it, i) => {
       const el = this.labels[i];
       el.textContent = it.name;
@@ -176,6 +351,10 @@ function fmt(k: string, v: number): string {
   return String(v);
 }
 
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+}
+
 export function formatTime(s: number): string {
   const m = Math.floor(s / 60);
   const sec = s - m * 60;
@@ -196,16 +375,65 @@ const TEMPLATE = /* html */ `
 <section class="screen" id="main">
   <div class="menu-col">
     <div class="wordmark big">UNBOUND</div>
-    <div class="tag-line">Phase 0 · Physics test · The Abyss</div>
+    <div class="tag-line">Four climbs · Chained together · Up to four players</div>
     <nav>
       <button data-action="solo" class="primary">Play</button>
-      <button data-action="coop">Local co-op <span class="note">two players, one screen</span></button>
-      <button disabled>Host game <span class="note">phase 2</span></button>
-      <button disabled>Join game <span class="note">phase 2</span></button>
-      <button disabled>Characters <span class="note">after Meshy models</span></button>
+      <button data-action="coop">Local co-op <span class="note">2–4 players, one screen</span></button>
+      <button data-action="online">Online co-op <span class="note">host or join, up to 4</span></button>
       <button data-screen="settings">Settings</button>
       <button data-screen="controls">Controls</button>
       <button data-screen="credits">Credits</button>
+    </nav>
+  </div>
+</section>
+
+<section class="screen" id="levels">
+  <div class="panel wide">
+    <h2 id="levels-title">Play</h2>
+    <div id="level-list"></div>
+    <div id="levels-players" class="seg"><span class="k">Players</span>
+      <button data-players="2" class="sel">2</button><button data-players="3">3</button><button data-players="4">4</button>
+      <span class="fine">P1 keyboard + mouse or pad 1 · P2 arrows or pad 2 · P3/P4 pads 3–4</span></div>
+    <div class="row"><button class="back" data-screen="main">Back</button><button class="go" id="levels-start">Start climb</button></div>
+  </div>
+</section>
+
+<section class="screen" id="online">
+  <div class="panel">
+    <h2>Online co-op</h2>
+    <p class="fine">One player hosts and shares the room code; up to three friends join with it. The host's browser runs the game, so the host should have the steadiest connection.</p>
+    <label class="field">Your name<input id="net-name" maxlength="16" placeholder="Climber" autocomplete="nickname"></label>
+    <div class="row"><button class="go" id="net-host">Host a game</button></div>
+    <h3>Join a friend</h3>
+    <label class="field">Room code<input id="net-code" maxlength="5" placeholder="ABCDE" autocomplete="off" spellcheck="false"></label>
+    <div class="row"><button class="go" id="net-join">Join</button></div>
+    <p id="net-status" class="fine"></p>
+    <button class="back" data-screen="main">Back</button>
+  </div>
+</section>
+
+<section class="screen" id="lobby">
+  <div class="panel">
+    <h2>Lobby</h2>
+    <div class="code-row"><span class="k">Room code</span><span id="lobby-code" class="code"></span><button class="link" id="lobby-copy">Copy invite link</button></div>
+    <ol id="lobby-list"></ol>
+    <label class="field">Level<select id="lobby-level"></select></label>
+    <p id="lobby-status" class="fine"></p>
+    <div class="row"><button class="back" id="lobby-leave">Leave</button><button class="go" id="lobby-ready">Ready</button><button class="go" id="lobby-start">Start</button></div>
+  </div>
+</section>
+
+<section class="screen" id="victory">
+  <div class="menu-col">
+    <div class="tag-line">Climb complete</div>
+    <div class="wordmark big" id="vic-level"></div>
+    <div class="vic-time"><span id="vic-time" class="v"></span> <span id="vic-best" class="k"></span></div>
+    <p id="vic-final" class="fine">That was the last climb. You're out — unbound.</p>
+    <nav>
+      <button data-action="next" id="vic-next" class="primary">Next level</button>
+      <button data-action="replay" id="vic-replay">Climb it again</button>
+      <span id="vic-wait" class="fine">Waiting for the host to pick the next climb…</span>
+      <button data-action="quit">Main menu</button>
     </nav>
   </div>
 </section>
@@ -254,7 +482,7 @@ const TEMPLATE = /* html */ `
   <div class="panel">
     <h2>Controls</h2>
     <table class="keys">
-      <tr><th></th><th>Player 1</th><th>Player 2 (co-op)</th><th>Controller</th></tr>
+      <tr><th></th><th>Player 1 / online</th><th>Player 2 (local)</th><th>Controller (P3/P4: pads 3–4)</th></tr>
       <tr><td>Move</td><td>W A S D</td><td>Arrow keys</td><td>Left stick</td></tr>
       <tr><td>Camera</td><td>Mouse</td><td>shared</td><td>Right stick</td></tr>
       <tr><td>Jump / climb a ledge</td><td>Space</td><td>Enter</td><td>A / ✕</td></tr>
@@ -283,7 +511,8 @@ const TEMPLATE = /* html */ `
     <p>UNBOUND — an original game inspired by the co-operative chained-climbing genre.</p>
     <h3>Assets in this build</h3>
     <ul class="fine">
-      <li>Rock, metal and concrete textures and the HDR environment: Poly Haven (CC0).</li>
+      <li>All surface textures (rock, cliff, snow, metal, grating, concrete, brick, sandstone, marble, planks) and the HDR environment: Poly Haven (CC0).</li>
+      <li>Online play: PeerJS (MIT) over WebRTC.</li>
       <li>Character "Reyes": generated and rigged with Meshy for this project.</li>
       <li>Animations: Mixamo clips supplied by the project owner, retargeted onto the Meshy rig.</li>
       <li>Sound: synthesised at runtime (placeholders).</li>

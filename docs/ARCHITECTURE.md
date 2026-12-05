@@ -5,20 +5,24 @@ src/
   core/        Game (frame loop, wiring), FixedStep (60 Hz accumulator), Interpolator, config (all tuning)
   physics/     PhysicsWorld (Rapier world, collision layers/groups)
   gameplay/    Simulation — the authoritative sim: players, chains, moving obstacles. No rendering.
+               RouteBot — drives a character along a level's authored route (level tests)
   characters/  CharacterBody (physics + controller), CharacterVisual (skinned model + waist restraint)
   animation/   CharacterAnimator (state machine + blend), Retarget (humanoid clip retargeting)
   chain/       ChainPhysics (segments + joints + rope), ChainVisual (instanced 3D links)
   camera/      ThirdPersonCamera (orbit, sphere-cast collision, shared framing)
-  environment/ Lava (shader), Embers, RockGeometry (procedural rock), noise
-  levels/      AbyssTest (Phase 0 course)
-  obstacles/   MovingPlatform, Sweeper
+  environment/ Environment (per-level sky/cave, fog, lights, hazard, particles), Lava, Mist (cloud sea),
+               Particles (embers/sparks/snow/dust), RockGeometry (procedural rock), noise
+  levels/      Kit (geometry + collider building blocks), Theme, themes (4 looks), Abyss, Foundry,
+               MountainPass, SkyRuins, index (LEVELS registry + bot routes)
+  net/         Frame (what the renderer draws; captured on the host, streamed to clients), Net (PeerJS host/client)
+  obstacles/   MovingPlatform, Sweeper, RotatingDeck (all pure functions of time via pose(t))
   audio/       AudioSystem (Web Audio, HRTF panners, volume busses)
   input/       Input (keyboard, mouse, gamepads)
   rendering/   Renderer (WebGL2 + post chain, presets), Materials (PBR texture sets, box UVs)
   settings/    Settings + presets (localStorage)
   ui/          UI (menus, HUD, settings, perf overlay), styles.css
 server/        WebSocket lobby/relay server
-tests/         Vitest: physics + server
+tests/         Vitest: physics, animation data, levels (route bot), network frames, server
 tools/         fetch-assets.sh, playtest.mjs (headless Chrome), closeup.mjs (screenshots)
 ```
 
@@ -101,10 +105,35 @@ Which clip plays when:
 | Climbing a ledge (jump at it, or reach the lip while being pulled) | Climbing (physics follows the clip's hips path) |
 | Emote wheel | Belly Dance, Macarena Dance, Front Flip, Jumping (flip jump), Hard Landing |
 
-## Multiplayer plan (Phase 2)
+## Levels
 
-Authoritative host: the host browser runs `Simulation`; clients send inputs (MoveIntent per tick)
-and receive snapshots (bodies + chain segment states) at 20–30 Hz with interpolation, plus local
-prediction for the controlled character. The chain is only simulated on the host, so every client
-sees the same chain. `server/server.mjs` already provides rooms, codes, ready state, host hand-over
-and relay; GitHub Pages cannot host it, so it needs a small always-on host (options in ROADMAP).
+A level is a `LevelDef`: a `Theme` (which CC0 texture set for rock, stone, metal, deck, slab, wall,
+wood, snow cap; background, fog, hemisphere and sun light; cave HDRI or a physical `Sky`; hazard =
+lava, molten slag or a cloud sea, with its kill height; ambient particles; ambience sound) and a
+`build(kit)` function. `Kit` pieces each create the visual mesh **and** its collider (rock shelves
+are convex hulls of their own mesh), so what you see is what you stand on. `Game.loadLevel` frees the
+old Rapier world and scene objects and builds the new level, players and chains from scratch.
+Each level also has a `route` (waypoints with jump/climb/slide/crouch/crawl/ride actions) that
+`RouteBot` follows in `tests/levels.test.ts` to prove the level can be finished.
+
+## Multiplayer (0.4.0)
+
+```
+ guest browser                               host browser
+ input → world-space MoveIntent ─┐            ┌─ Simulation.step() at 60 Hz (authoritative)
+ + press counters (jump, crouch, │  WebRTC    │  EventCounters (jumps, landings, climbs, emotes)
+   crawl, pull, respawn, emote)  └──────────▶ │  captureFrame() every step → drawn locally
+                                              │  every 2nd step: frame → all guests (30 Hz)
+ frame buffer ◀───────────────────────────────┘
+ draw at newest − 0.1 s, blendFrames() between neighbours; movers from pose(t)
+```
+
+- **One render path.** Local play also renders `Frame`s (blended by the fixed-step alpha), so what a
+  guest sees is drawn by exactly the same code as the host's own view.
+- Presses are **cumulative counters**, so a lost or merged packet never loses a jump; events in frames
+  are counters too, so a guest that skips a frame still plays the landing or emote.
+- Platforms, sweepers and the rotating deck are pure functions of sim time (`pose(t)`), so guests
+  place them from the frame clock without physics.
+- PeerJS connects peers (signalling on the free cloud server, or `?peer=host:port`); data goes over a
+  reliable WebRTC data channel as JSON (~2–4 KB per frame for 4 players).
+- Guests build the level's colliders only for camera collision; they never step physics.

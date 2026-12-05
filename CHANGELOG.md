@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0 — online co-op, 2–4 player local co-op, three new levels (2026-12-05)
+
+- **Online co-op for up to 4.** Main menu → Online co-op → Host a game (room code + invite link) or
+  Join with a code. Lobby with names, ready state and level choice; the host starts. The host's
+  browser runs the authoritative simulation; guests send inputs and draw 30 Hz host frames with
+  0.1 s interpolation. Peer-to-peer over WebRTC (PeerJS) — works from GitHub Pages, nothing to host.
+  Disconnects handled: a guest who drops leaves their character idle; if the host leaves, guests
+  return to the online screen with a message.
+- **Local co-op for 2–4** on one screen (players 3–4 on gamepads 3–4).
+- **Three new levels**, same models, new CC0 textures and lighting: **The Foundry** (molten slag,
+  grated crucible steps, twin beams, ferry, crouch/crawl ducts, drop-hammer slide, leap),
+  **The Mountain Pass** (snow ledges over a sea of cloud, plank bridge, turning stone bridge, cable
+  car, carved stairs, summit leap) and **The Sky Ruins** (floating temple islands at sunset, marble
+  columns, crawl under a fallen colonnade, rising ferry, temple stairs). The Abyss now ends at a lift cage.
+- Level select with best times, finish trigger and victory screen with next level / replay.
+- Per-level environments: cave HDRI or physical sky, fog, sun, lava / molten / cloud-sea hazards,
+  embers / sparks / snow / dust, lava or wind ambience. 10 new Poly Haven texture sets.
+- Ledge climbing now works on natural rock faces (it looks a little further in for the flat top when
+  the rock bulges out below the lip) — the Abyss summit climb did not trigger on its rock before.
+- Tests: 40 unit tests (new: every level beaten start to finish by a route bot, every checkpoint
+  spawn is solid ground, network frame capture/blend/counters); browser playtest of all four
+  levels to the victory screen and a 4-player local game; two-browser online test.
+
 ## 0.3.0 — pulling, hanging and climbing animations (2026-12-01)
 
 - **Pull a hanging team-mate up:** when your chain-mate is dangling, spam **T** (P2: `/`, pad: X).

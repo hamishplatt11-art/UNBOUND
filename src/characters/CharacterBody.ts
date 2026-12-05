@@ -559,17 +559,24 @@ export class CharacterBody {
     }
     if (!Number.isFinite(wallDist)) return null;
     const reach = CHARACTER.climbMaxLedge + 0.1;
-    const ox = t.x + dx * (wallDist + 0.12);
-    const oz = t.z + dz * (wallDist + 0.12);
-    const hit = this.pw.world.castRayAndGetNormal(new R.Ray({ x: ox, y: feetY + reach, z: oz }, { x: 0, y: -1, z: 0 }), reach - CHARACTER.climbMinLedge + 0.05, true, undefined, Groups.queryWorld);
-    if (!hit || hit.normal.y < 0.8 || hit.timeOfImpact < 0.02) return null;
-    const h = reach - hit.timeOfImpact;
-    if (h < CHARACTER.climbMinLedge || h > CHARACTER.climbMaxLedge) return null;
-    // Room to stand on top?
-    const top = { x: ox + dx * 0.3, y: feetY + h + CHARACTER.height / 2 + 0.05, z: oz + dz * 0.3 };
-    const shape = new R.Capsule(CHARACTER.height / 2 - CHARACTER.radius, CHARACTER.radius * 0.9);
-    if (this.pw.world.intersectionWithShape(top, { x: 0, y: 0, z: 0, w: 1 }, shape, undefined, Groups.queryWorld, undefined, this.body)) return null;
-    return { h, wallDist, dx, dz };
+    // Natural rock faces bulge out below the lip, so the wall we touch can be up to ~0.6 m in
+    // front of the edge: look for the flat top a little further in each time.
+    for (const inset of [0.12, 0.3, 0.5, 0.7]) {
+      const ox = t.x + dx * (wallDist + inset);
+      const oz = t.z + dz * (wallDist + inset);
+      const hit = this.pw.world.castRayAndGetNormal(new R.Ray({ x: ox, y: feetY + reach, z: oz }, { x: 0, y: -1, z: 0 }), reach - CHARACTER.climbMinLedge + 0.05, true, undefined, Groups.queryWorld);
+      if (!hit || hit.timeOfImpact < 0.02) return null;
+      if (hit.normal.y < 0.8) continue;
+      const h = reach - hit.timeOfImpact;
+      if (h < CHARACTER.climbMinLedge || h > CHARACTER.climbMaxLedge) return null;
+      // Room to stand on top?
+      const top = { x: ox + dx * 0.3, y: feetY + h + CHARACTER.height / 2 + 0.05, z: oz + dz * 0.3 };
+      const shape = new R.Capsule(CHARACTER.height / 2 - CHARACTER.radius, CHARACTER.radius * 0.9);
+      if (this.pw.world.intersectionWithShape(top, { x: 0, y: 0, z: 0, w: 1 }, shape, undefined, Groups.queryWorld, undefined, this.body)) return null;
+      // The lip is roughly where the flat top starts.
+      return { h, wallDist: wallDist + inset - 0.12, dx, dz };
+    }
+    return null;
   }
 
   private detectGround(): void {

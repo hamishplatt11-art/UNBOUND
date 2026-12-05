@@ -9,7 +9,9 @@ TEX=public/assets/textures
 mkdir -p "$TEX" public/assets/hdri public/assets/characters
 
 # Poly Haven texture sets (CC0): name -> folder
-TEXTURES=(dark_rock rock_face rusty_metal_02 metal_plate chipped_concrete rock_boulder_cracked)
+TEXTURES=(dark_rock rock_face rusty_metal_02 metal_plate chipped_concrete rock_boulder_cracked \
+  rusty_corrugated_iron metal_grate_rusty rusty_metal_04 snow_02 cliff_side brown_planks_05 \
+  large_sandstone_blocks marble_01 castle_brick_07 mossy_sandstone)
 
 for t in "${TEXTURES[@]}"; do
   mkdir -p "$TEX/$t"

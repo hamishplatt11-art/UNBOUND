@@ -22,6 +22,8 @@ export class AudioSystem {
   private readonly noise: AudioBuffer;
   private started = false;
   private lavaGain: GainNode | null = null;
+  private windGain: GainNode | null = null;
+  private ambienceKind: 'lava' | 'wind' = 'lava';
   private lastChain = 0;
 
   constructor() {
@@ -127,6 +129,17 @@ export class AudioSystem {
     wind.connect(bp).connect(wg).connect(this.busses.ambience);
     wind.start();
     lfo.start();
+    this.windGain = wg;
+    this.setAmbience(this.ambienceKind);
+  }
+
+  /** Underground lava rumble with a faint draught, or open-air wind with no rumble. */
+  setAmbience(kind: 'lava' | 'wind'): void {
+    this.ambienceKind = kind;
+    if (!this.lavaGain || !this.windGain) return;
+    const t = this.ctx.currentTime;
+    this.lavaGain.gain.setTargetAtTime(kind === 'lava' ? 0.55 : 0, t, 0.6);
+    this.windGain.gain.setTargetAtTime(kind === 'lava' ? 0.05 : 0.32, t, 0.6);
   }
 
   /** Called every frame with a point on the lava near the listener. */

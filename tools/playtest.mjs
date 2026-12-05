@@ -71,6 +71,12 @@ try {
   await page.click('#controls .back', { timeout: 30000 });
   await page.waitForTimeout(400);
   await page.click('#main [data-action="solo"]', { timeout: 30000 });
+  await page.waitForTimeout(600);
+  if (!(await page.isVisible('#levels'))) errors.push('menu: Play did not open the level select');
+  results.levelCards = await page.evaluate(() => [...document.querySelectorAll('.level-card .lv-name')].map((e) => e.textContent));
+  await shot('01b_levels');
+  await page.click('#levels-start', { timeout: 30000 });
+  await page.waitForFunction(() => window.unbound.debugApi().state().mode === 'solo' && !window.unbound.debugApi().state().loading, null, { timeout: 60000 });
   await page.waitForTimeout(2500);
   if ((await state()).mode !== 'solo') errors.push('menu: clicking Play did not start the game');
   await shot('02_start');
@@ -152,6 +158,18 @@ try {
   if (!(results.coop.p2Moved > 0.1 && results.coop.p1Moved < 0.05)) errors.push('coop: player 2 did not move independently with the arrow keys');
   await shot('08_coop');
 
+  // Four-player local co-op: four characters, three chains, all standing.
+  await page.evaluate(() => window.unbound.debugApi().start('coop', 'abyss', 4));
+  await page.waitForFunction(() => { const s = window.unbound.debugApi().state(); return s.players.length === 4 && !s.loading; }, null, { timeout: 90000 });
+  await page.waitForTimeout(2500);
+  const four = await state();
+  results.fourPlayers = { players: four.players.length, chains: four.chain.length, grounded: four.players.map((p) => p.grounded) };
+  if (four.players.length !== 4 || four.chain.length !== 3 || !four.players.every((p) => p.grounded)) errors.push('coop: four-player game did not spawn four grounded, chained players');
+  await shot('08b_coop4');
+  await page.evaluate(() => window.unbound.debugApi().start('coop', 'abyss', 2));
+  await page.waitForFunction(() => { const s = window.unbound.debugApi().state(); return s.players.length === 2 && !s.loading; }, null, { timeout: 90000 });
+  await page.waitForTimeout(1000);
+
   // Lava death → respawn at checkpoint.
   await page.evaluate(() => {
     // Drop the whole team (chain intact) into the lava.
@@ -161,6 +179,44 @@ try {
   const r = await state();
   results.respawn = r.players.map((p) => p.feet);
   if (!r.players.every((p) => p.feet.y > -1)) errors.push('respawn: players not back on the start shelf after lava');
+
+  // Every level: load it, look at it from a few checkpoints, then put the team at the exit.
+  results.levels = {};
+  for (const id of ['abyss', 'foundry', 'mountain', 'ruins']) {
+    await page.evaluate((lv) => window.unbound.debugApi().start('solo', lv, 2), id);
+    await page.waitForFunction((lv) => { const s = window.unbound.debugApi().state(); return s.level === lv && !s.loading; }, id, { timeout: 90000 });
+    await page.waitForTimeout(2500);
+    await shot(`10_${id}_start`);
+    const cps = await page.evaluate(() => window.unbound.debugApi().sim && window.unbound.debugApi().state().checkpoint);
+    for (const k of [2, 4]) {
+      await page.evaluate((i) => window.unbound.debugApi().warp(i), k);
+      await page.evaluate(() => {
+        const c = window.unbound.debugApi().cam;
+        c.yaw = Math.PI + 0.5;
+        c.pitch = -0.3;
+      });
+      await page.waitForTimeout(1800);
+      await shot(`10_${id}_cp${k}`);
+    }
+    const st = await state();
+    // Stand the team on the finish and check the victory screen appears.
+    await page.evaluate(() => {
+      const api = window.unbound.debugApi();
+      const l = api.sim;
+      void l;
+    });
+    const fin = await page.evaluate(() => {
+      const g = window.unbound;
+      const f = g.level.finish.at;
+      g.debugApi().sim.respawn([{ x: f.x - 0.5, y: f.y + 0.05, z: f.z }, { x: f.x + 0.5, y: f.y + 0.05, z: f.z }]);
+      return { x: f.x, y: f.y, z: f.z };
+    });
+    await page.waitForFunction(() => document.querySelector('#victory')?.classList.contains('on'), null, { timeout: 30000 }).catch(() => errors.push(`${id}: victory screen did not appear at the finish`));
+    await page.waitForTimeout(800);
+    await shot(`10_${id}_victory`);
+    results.levels[id] = { cps, spawned: st.players.map((p) => p.grounded), finishAt: fin, victory: await page.evaluate(() => document.querySelector('#vic-time')?.textContent) };
+    if (st.players.some((p) => p.feet.y < -2)) errors.push(`${id}: players fell after warping`);
+  }
 } catch (e) {
   errors.push(`test: ${e.message}`);
   await shot('error').catch(() => undefined);

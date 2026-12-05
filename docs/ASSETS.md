@@ -14,6 +14,18 @@ Add a row before committing any new asset.
 | `public/assets/textures/rusty_metal_02/*` | Beams, sweeper, chain links, restraints | Poly Haven `rusty_metal_02` | CC0 | In game |
 | `public/assets/textures/metal_plate/*` | Moving platform deck | Poly Haven `metal_plate` | CC0 | In game |
 | `public/assets/textures/chipped_concrete/*` | Staircase | Poly Haven `chipped_concrete` | CC0 | In game |
+| `public/assets/textures/rusty_corrugated_iron/*` | Foundry duct ceilings | Poly Haven `rusty_corrugated_iron` (Charlotte Baglioni) | CC0 | In game (v0.4) |
+| `public/assets/textures/metal_grate_rusty/*` | Foundry grated decks | Poly Haven `metal_grate_rusty` (Rob Tuytel, Dimitrios Savva) | CC0 | In game (v0.4) |
+| `public/assets/textures/rusty_metal_04/*` | Foundry and Sky Ruins steel, chains | Poly Haven `rusty_metal_04` (Amal Kumar) | CC0 | In game (v0.4) |
+| `public/assets/textures/snow_02/*` | Mountain Pass snow caps and distant peaks | Poly Haven `snow_02` (Rob Tuytel) | CC0 | In game (v0.4) |
+| `public/assets/textures/cliff_side/*` | Mountain Pass cliffs | Poly Haven `cliff_side` (James Ray Cock, Jenelle van Heerden, Dario Barresi) | CC0 | In game (v0.4) |
+| `public/assets/textures/brown_planks_05/*` | Plank bridges, cable car | Poly Haven `brown_planks_05` (Rob Tuytel) | CC0 | In game (v0.4) |
+| `public/assets/textures/large_sandstone_blocks/*` | Sky Ruins masonry, stairs | Poly Haven `large_sandstone_blocks` (Rob Tuytel) | CC0 | In game (v0.4) |
+| `public/assets/textures/marble_01/*` | Sky Ruins columns, temple floor | Poly Haven `marble_01` (Rob Tuytel) | CC0 | In game (v0.4) |
+| `public/assets/textures/castle_brick_07/*` | Foundry brick piers, chimneys, walls | Poly Haven `castle_brick_07` (Rob Tuytel) | CC0 | In game (v0.4) |
+| `public/assets/textures/mossy_sandstone/*` | Sky Ruins floating islands | Poly Haven `mossy_sandstone` (Dimitrios Savva) | CC0 | In game (v0.4) |
+| `peerjs` (npm) | Online co-op signalling + WebRTC data channels | github.com/peers/peerjs | MIT | In game (v0.4) |
+| `peer` (npm, dev only) | Local PeerJS signalling server for the online test | github.com/peers/peerjs-server | MIT | Test tooling |
 | `public/assets/hdri/burnt_warehouse_1k.hdr` | Image-based lighting / reflections | Poly Haven `burnt_warehouse` | CC0 | In game |
 | Sounds | All sound effects | Synthesised at runtime (`src/audio/AudioSystem.ts`) | Original code | **Placeholder — replace** with licensed recordings |
 | Fonts | Barlow, Barlow Condensed | Google Fonts | SIL Open Font License | In game |
@@ -23,3 +35,6 @@ Texture sets are 1k JPEG (`diff` sRGB colour, `nor_gl` OpenGL normal, `arm` = AO
 
 Procedural (code-generated, no external asset): rock platform and pillar meshes, cave wall, steel
 I-beams, grate platform, sweeper, waist restraint, chain link mesh, lava shader, embers.
+v0.4 adds (all code): the level kit pieces (slabs, plank bridges, arches, stairs, rotating deck,
+distant peaks), the cloud-sea shader, the sky (three.js `Sky`, MIT) and ambient snow/sparks/dust.
+The four levels use **no new models** — only the texture sets above, tints, light and sky.

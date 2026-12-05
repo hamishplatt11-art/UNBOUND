@@ -19,7 +19,8 @@ export class ThirdPersonCamera {
   private readonly target = new THREE.Vector3();
   private readonly smoothTarget = new THREE.Vector3();
   private initialised = false;
-  private readonly pw: PhysicsWorld;
+  /** Physics world used for camera collision (swapped when a level loads). */
+  pw: PhysicsWorld;
   private readonly probe;
   private shake = 0;
 

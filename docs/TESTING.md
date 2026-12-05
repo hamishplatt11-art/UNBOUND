@@ -1,6 +1,38 @@
 # Testing
 
-## Automated (run on 2026-12-01, all passing)
+## 0.4.0 — run on 2026-12-05, all passing
+
+`npm test` — **40 tests** (the 28 below plus):
+
+| Test | What it proves |
+|---|---|
+| levels ×4: every checkpoint is solid ground | Each of the 4 spawn points of every checkpoint in every level holds a standing player (grounded, within 0.3 m) |
+| levels ×4: a bot runs the whole route | `RouteBot` plays each level start to finish in the headless sim with real MoveIntents — jumps, the climbs, slides, crouch/crawl tunnels, riding the ferries/cable car, timing the turning bridge, the long leaps — without dying, and ends inside the finish. Bot finish times (sim seconds, solo, including waits for platforms): Abyss 31.7, Foundry 34.2, Mountain Pass 51.2, Sky Ruins 33.7 |
+| network frames ×4 | Frame captures every player and chain and survives JSON (< 4 KB for the test team); jump/landing/emote counters advance; blending interpolates and snaps across a respawn; room codes are 5 unambiguous characters |
+
+`npm run e2e` (headless Chrome, software WebGL, production build) — additionally:
+- Play opens the level select with the four levels; Start climb starts the game;
+- a **4-player local co-op** game spawns four grounded players and three chains;
+- **every level** loads, is screenshotted at the start and two checkpoints, and putting the team on the
+  exit shows the **victory screen** with a time.
+
+`npm run e2e:online` — two headless Chrome pages and a local PeerJS server, through the real menus:
+- host opens a room (5-letter code); the guest opens the **invite link** (code pre-filled), joins,
+  appears in the host's lobby; Start is disabled until the guest is Ready; the host picks The Foundry;
+- both load The Foundry; the guest controls player 2 and receives frames;
+- the guest holds W for 3 s → **player 2 moves ~2.2 m on the host** (player 1 does not) and the
+  guest sees the same position (0.00 m disagreement after settling);
+- the guest's emote (2) plays on host and guest; the host's jump is seen by the guest;
+- the guest's R respawns the team on the host;
+- the host quits → the guest is returned to the online screen with "The host left the game.";
+- a second room: the guest quits mid-game → the host keeps running with player 2 marked as gone.
+
+Screenshots of all of this: `tools/out/` (CI uploads them as an artifact).
+
+**Not tested:** real internet play between two different networks (NAT traversal), players 3–4 on real
+gamepads, frame rate on real GPUs, and humans playing the new levels chained together.
+
+## 0.3.0 and earlier (run on 2026-12-01, all passing)
 
 `npm test` — 28 tests (Vitest, headless Rapier, no browser):
 

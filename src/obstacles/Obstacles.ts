@@ -15,12 +15,14 @@ export class MovingPlatform implements Simulated {
   private readonly b: THREE.Vector3;
   private readonly period: number;
   private readonly pause: number;
+  private readonly phase: number;
 
-  constructor(pw: PhysicsWorld, a: THREE.Vector3, b: THREE.Vector3, half: THREE.Vector3, period = 7, pause = 1.2) {
+  constructor(pw: PhysicsWorld, a: THREE.Vector3, b: THREE.Vector3, half: THREE.Vector3, period = 7, pause = 1.2, phase = 0) {
     this.a = a.clone();
     this.b = b.clone();
     this.period = period;
     this.pause = pause;
+    this.phase = phase * period;
     const R = pw.R;
     this.body = pw.world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(a.x, a.y, a.z));
     pw.world.createCollider(R.ColliderDesc.cuboid(half.x, half.y, half.z).setFriction(1).setCollisionGroups(Groups.world), this.body);
@@ -29,7 +31,7 @@ export class MovingPlatform implements Simulated {
   /** 0..1 travel parameter with a dwell at each end and smooth acceleration. */
   private param(t: number): number {
     const travel = this.period / 2 - this.pause;
-    const c = t % this.period;
+    const c = (((t + this.phase) % this.period) + this.period) % this.period;
     const leg = Math.floor(c / (this.period / 2));
     const local = c - leg * (this.period / 2);
     const s = Math.min(1, Math.max(0, (local - this.pause) / travel));
@@ -38,12 +40,13 @@ export class MovingPlatform implements Simulated {
   }
 
   fixedUpdate(time: number, dt: number): void {
-    const k = this.param(time + dt);
-    this.body.setNextKinematicTranslation({
-      x: this.a.x + (this.b.x - this.a.x) * k,
-      y: this.a.y + (this.b.y - this.a.y) * k,
-      z: this.a.z + (this.b.z - this.a.z) * k,
-    });
+    this.body.setNextKinematicTranslation(this.pose(time + dt).p);
+  }
+
+  /** Where the platform is at sim time t (pure function of time — network clients use this). */
+  pose(t: number): { p: THREE.Vector3; q: THREE.Quaternion } {
+    const k = this.param(t);
+    return { p: new THREE.Vector3().lerpVectors(this.a, this.b, k), q: new THREE.Quaternion() };
   }
 }
 
@@ -58,6 +61,7 @@ export class Sweeper implements Simulated {
 
   constructor(pw: PhysicsWorld, center: THREE.Vector3, armLength: number, armHeight: number, speed = 1.1) {
     this.speed = speed;
+    this.center = center.clone();
     const R = pw.R;
     this.body = pw.world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(center.x, center.y, center.z));
     // Hub
@@ -75,8 +79,41 @@ export class Sweeper implements Simulated {
     pw.world.createCollider(arm2.setTranslation(-(armLength / 2 + 0.3), armHeight, 0), this.body);
   }
 
+  private readonly center: THREE.Vector3;
+
   fixedUpdate(time: number, dt: number): void {
-    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (time + dt) * this.speed);
-    this.body.setNextKinematicRotation(q);
+    this.body.setNextKinematicRotation(this.pose(time + dt).q);
+  }
+
+  pose(t: number): { p: THREE.Vector3; q: THREE.Quaternion } {
+    return { p: this.center.clone(), q: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), t * this.speed) };
+  }
+}
+
+/**
+ * A long stone or steel deck slowly turning about a central hub. Players ride it like a bridge
+ * that is only lined up with the next ledge some of the time.
+ */
+export class RotatingDeck implements Simulated {
+  readonly body: RAPIER.RigidBody;
+  readonly object = new THREE.Group();
+  private readonly speed: number;
+  private readonly center: THREE.Vector3;
+
+  constructor(pw: PhysicsWorld, center: THREE.Vector3, length: number, width: number, speed = 0.25) {
+    this.speed = speed;
+    this.center = center.clone();
+    const R = pw.R;
+    this.body = pw.world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(center.x, center.y, center.z));
+    pw.world.createCollider(R.ColliderDesc.cuboid(width / 2, 0.15, length / 2).setTranslation(0, -0.15, 0).setFriction(1).setCollisionGroups(Groups.world), this.body);
+    pw.world.createCollider(R.ColliderDesc.cylinder(3, 0.6).setTranslation(0, -3.3, 0).setCollisionGroups(Groups.world), this.body);
+  }
+
+  fixedUpdate(time: number, dt: number): void {
+    this.body.setNextKinematicRotation(this.pose(time + dt).q);
+  }
+
+  pose(t: number): { p: THREE.Vector3; q: THREE.Quaternion } {
+    return { p: this.center.clone(), q: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), t * this.speed) };
   }
 }

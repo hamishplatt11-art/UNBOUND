@@ -13,6 +13,8 @@ export interface RockSpec {
   taper?: number;
   /** Side roughness in metres. */
   rough?: number;
+  /** Vertices per metre (default 3 across, 2.5 down); far scenery uses much less. */
+  density?: number;
 }
 
 /**
@@ -22,9 +24,10 @@ export interface RockSpec {
  */
 export function rockPlatformGeometry(s: RockSpec, worldOffset = new THREE.Vector3()): THREE.BufferGeometry {
   const noise = new Noise3(s.seed);
-  const segW = Math.max(6, Math.round(s.w * 3));
-  const segD = Math.max(6, Math.round(s.d * 3));
-  const segH = Math.max(6, Math.round(s.h * 2.5));
+  const k = s.density ?? 1;
+  const segW = Math.max(6, Math.round(s.w * 3 * k));
+  const segD = Math.max(6, Math.round(s.d * 3 * k));
+  const segH = Math.max(6, Math.round(s.h * 2.5 * k));
   let geo: THREE.BufferGeometry = new THREE.BoxGeometry(s.w, s.h, s.d, segW, segH, segD);
   geo.translate(0, -s.h / 2, 0);
   geo.deleteAttribute('uv');

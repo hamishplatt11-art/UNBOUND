@@ -7,6 +7,11 @@ import { PhysicsWorld, type Rapier } from '../physics/PhysicsWorld';
 export interface Simulated {
   fixedUpdate(time: number, dt: number): void;
   reset?(): void;
+  /** Pose at sim time t; lets network clients place movers without running physics. */
+  pose?(t: number): { p: { x: number; y: number; z: number }; q: { x: number; y: number; z: number; w: number } };
+  /** The visual object for the mover (moved by the client from pose()). */
+  object?: { position: { set(x: number, y: number, z: number): unknown }; quaternion: { set(x: number, y: number, z: number, w: number): unknown } };
+  body?: { setTranslation(t: { x: number; y: number; z: number }, wake: boolean): void; setRotation(q: { x: number; y: number; z: number; w: number }, wake: boolean): void };
 }
 
 /**

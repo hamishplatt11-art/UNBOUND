@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 
 /** A CC0 PBR texture set on disk: diff (sRGB colour), nor_gl (OpenGL normal), arm (AO/Rough/Metal packed). */
-export type TextureSetName = 'dark_rock' | 'rock_face' | 'rusty_metal_02' | 'metal_plate' | 'chipped_concrete' | 'rock_boulder_cracked';
+export type TextureSetName =
+  | 'dark_rock' | 'rock_face' | 'rusty_metal_02' | 'metal_plate' | 'chipped_concrete' | 'rock_boulder_cracked'
+  | 'rusty_corrugated_iron' | 'metal_grate_rusty' | 'rusty_metal_04' | 'snow_02' | 'cliff_side' | 'brown_planks_05'
+  | 'large_sandstone_blocks' | 'marble_01' | 'castle_brick_07' | 'mossy_sandstone';
 
 export interface MaterialOptions {
   color?: THREE.ColorRepresentation;

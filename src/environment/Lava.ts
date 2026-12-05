@@ -8,13 +8,13 @@ export class Lava {
   readonly mesh: THREE.Mesh;
   private readonly material: THREE.ShaderMaterial;
 
-  constructor(size = 260, height = -6) {
+  constructor(size = 260, height = -6, hot = new THREE.Color(0.75, 0.09, 0.008), white = new THREE.Color(1.0, 0.36, 0.05)) {
     const geo = new THREE.PlaneGeometry(size, size, 160, 160);
     geo.rotateX(-Math.PI / 2);
     this.material = new THREE.ShaderMaterial({
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
-        { uTime: { value: 0 }, uHeat: { value: 1 } },
+        { uTime: { value: 0 }, uHeat: { value: 1 }, uHot: { value: hot }, uWhite: { value: white } },
       ]),
       vertexShader: /* glsl */ `
         uniform float uTime;
@@ -33,6 +33,8 @@ export class Lava {
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform float uHeat;
+        uniform vec3 uHot;
+        uniform vec3 uWhite;
         varying vec3 vWorld;
         #include <fog_pars_fragment>
         vec2 hash2(vec2 p){ p = vec2(dot(p,vec2(127.1,311.7)), dot(p,vec2(269.5,183.3))); return fract(sin(p)*43758.5453); }
@@ -67,7 +69,7 @@ export class Lava {
           // Large regions of thick, cooler crust where the cracks barely show.
           float activity = smoothstep(-0.25, 0.3, fbm(vWorld.xz*0.035 + vec2(uTime*0.004, 0.0)));
           vec3 crust = mix(vec3(0.018,0.012,0.010), vec3(0.06,0.024,0.012), smoothstep(-0.2,0.4,n));
-          vec3 hot = mix(vec3(0.75,0.09,0.008), vec3(1.0,0.36,0.05), crack);
+          vec3 hot = mix(uHot, uWhite, crack);
           float pulse = 0.85 + 0.15*sin(uTime*1.3 + n*6.0);
           vec3 col = crust + hot * (crack*1.9 + glow*0.22) * pulse * uHeat * mix(0.25, 1.0, activity);
           col += vec3(0.35,0.05,0.005) * smoothstep(0.15,0.55,n) * 0.18 * activity;
@@ -91,78 +93,3 @@ export class Lava {
   }
 }
 
-/** Embers and ash drifting up from the lava. Recycled in place, one draw call. */
-export class Embers {
-  readonly points: THREE.Points;
-  private readonly vel: Float32Array;
-  private readonly life: Float32Array;
-  private readonly center = new THREE.Vector3();
-  private readonly radius: number;
-
-  constructor(count = 900, radius = 40) {
-    this.radius = radius;
-    const pos = new Float32Array(count * 3);
-    const seed = new Float32Array(count);
-    this.vel = new Float32Array(count * 3);
-    this.life = new Float32Array(count);
-    for (let i = 0; i < count; i++) {
-      this.respawn(i, pos, true);
-      seed[i] = Math.random();
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
-    const mat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uScale: { value: 300 } },
-      vertexShader: /* glsl */ `
-        attribute float aSeed; uniform float uTime; uniform float uScale; varying float vA;
-        void main(){
-          vec4 mv = modelViewMatrix * vec4(position,1.0);
-          float flick = 0.6 + 0.4*sin(uTime*(3.0+aSeed*5.0)+aSeed*40.0);
-          vA = flick * smoothstep(-6.0,-2.0,position.y) * (1.0 - smoothstep(14.0, 26.0, position.y));
-          gl_PointSize = (0.025 + aSeed*0.05) * uScale / -mv.z;
-          gl_Position = projectionMatrix * mv;
-        }`,
-      fragmentShader: /* glsl */ `
-        varying float vA;
-        void main(){ vec2 c=gl_PointCoord-0.5; float d=dot(c,c); if(d>0.25) discard;
-          float a=smoothstep(0.25,0.0,d)*vA; gl_FragColor=vec4(vec3(2.6,0.9,0.25)*a, a); }`,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    this.points = new THREE.Points(geo, mat);
-    this.points.frustumCulled = false;
-  }
-
-  private respawn(i: number, pos: Float32Array, initial = false): void {
-    const a = Math.random() * Math.PI * 2;
-    const r = Math.sqrt(Math.random()) * this.radius;
-    pos[i * 3] = this.center.x + Math.cos(a) * r;
-    pos[i * 3 + 1] = initial ? -6 + Math.random() * 24 : -6;
-    pos[i * 3 + 2] = this.center.z + Math.sin(a) * r;
-    this.vel[i * 3] = (Math.random() - 0.5) * 0.4;
-    this.vel[i * 3 + 1] = 0.6 + Math.random() * 1.6;
-    this.vel[i * 3 + 2] = (Math.random() - 0.5) * 0.4;
-    this.life[i] = 0;
-  }
-
-  update(dt: number, time: number, focus: THREE.Vector3, pixelScale: number): void {
-    this.center.copy(focus);
-    const attr = this.points.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const pos = attr.array as Float32Array;
-    const n = this.life.length;
-    for (let i = 0; i < n; i++) {
-      this.life[i] += dt;
-      const wob = Math.sin(time * 0.9 + i) * 0.35;
-      pos[i * 3] += (this.vel[i * 3] + wob) * dt;
-      pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt;
-      pos[i * 3 + 2] += (this.vel[i * 3 + 2] + Math.cos(time * 0.7 + i) * 0.35) * dt;
-      if (pos[i * 3 + 1] > 26 || Math.hypot(pos[i * 3] - focus.x, pos[i * 3 + 2] - focus.z) > this.radius * 1.2) this.respawn(i, pos);
-    }
-    attr.needsUpdate = true;
-    const m = this.points.material as THREE.ShaderMaterial;
-    m.uniforms.uTime.value = time;
-    m.uniforms.uScale.value = pixelScale;
-  }
-}

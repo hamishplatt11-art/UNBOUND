@@ -28,6 +28,9 @@ jobs:
       - name: Browser playtest (headless Chrome, software WebGL)
         run: npm run e2e -- tools/out /usr/bin/google-chrome
         continue-on-error: true
+      - name: Online co-op test (local PeerJS server, two headless browsers)
+        run: npm run e2e:online -- tools/out
+        continue-on-error: true
       - name: Upload playtest screenshots
         if: always()
         uses: actions/upload-artifact@v4
